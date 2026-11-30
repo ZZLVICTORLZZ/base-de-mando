@@ -6,8 +6,11 @@ import { router } from 'expo-router';
 import * as Updates from 'expo-updates';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useTheme } from '../src/theme/ThemeContext';
 
 export default function LoginScreen() {
+  const { theme } = useTheme();
+  const styles = getStyles(theme);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -87,7 +90,7 @@ export default function LoginScreen() {
         <TextInput 
           style={styles.input} 
           placeholder="Correo Electrónico" 
-          placeholderTextColor="#9ca3af"
+          placeholderTextColor={theme.placeholderText}
           autoCapitalize="none" 
           value={email}
           onChangeText={setEmail} 
@@ -96,7 +99,7 @@ export default function LoginScreen() {
           <TextInput 
             style={styles.passwordInput} 
             placeholder="Contraseña" 
-            placeholderTextColor="#9ca3af"
+            placeholderTextColor={theme.placeholderText}
             secureTextEntry={!showPassword} 
             value={password}
             onChangeText={setPassword} 
@@ -111,41 +114,42 @@ export default function LoginScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity style={{ marginTop: 30 }} onPress={handleCheckUpdates}>
-          <Text style={{ color: '#006847', textDecorationLine: 'underline', fontWeight: 'bold' }}>¿Problemas? Buscar Actualizaciones Manualmente</Text>
+          <Text style={{ color: theme.primary, textDecorationLine: 'underline', fontWeight: 'bold' }}>¿Problemas? Buscar Actualizaciones Manualmente</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F5DC' },
+function getStyles(theme: any) { return StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  title: { fontSize: 28, fontWeight: 'bold', color: '#000000', marginBottom: 5 },
-  subtitle: { fontSize: 16, color: '#4A4A4A', marginBottom: 30 },
+  title: { fontSize: 28, fontWeight: 'bold', color: theme.text, marginBottom: 5 },
+  subtitle: { fontSize: 16, color: theme.textMuted, marginBottom: 30 },
   input: { 
     width: '100%', 
     padding: 15, 
-    backgroundColor: '#FFFFFF', 
-    color: '#000000',
+    backgroundColor: theme.inputBg, 
+    color: theme.inputText,
     borderRadius: 12, 
     marginBottom: 15, 
-    borderColor: '#D9D2C2' 
+    borderWidth: 1,
+    borderColor: theme.inputBorder 
   },
   passwordContainer: {
     flexDirection: 'row',
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.inputBg,
     borderRadius: 12,
     marginBottom: 15,
     borderWidth: 1,
-    borderColor: '#D9D2C2',
+    borderColor: theme.inputBorder,
     alignItems: 'center'
   },
   passwordInput: {
     flex: 1,
     padding: 15,
-    color: '#000000',
+    color: theme.inputText,
   },
   eyeBtn: {
     padding: 15,
@@ -153,15 +157,15 @@ const styles = StyleSheet.create({
   btn: { 
     width: '100%', 
     padding: 18, 
-    backgroundColor: '#006847', 
+    backgroundColor: theme.primary, 
     borderRadius: 12, 
     alignItems: 'center', 
     justifyContent: 'center',
     marginTop: 10,
-    shadowColor: '#006847',
+    shadowColor: theme.primary,
     shadowOpacity: 0.3,
     shadowRadius: 5,
     elevation: 5
   },
-  btnText: { color: 'white', fontWeight: 'bold', fontSize: 16, textTransform: 'uppercase' },
-});
+  btnText: { color: theme.headerText, fontWeight: 'bold', fontSize: 16, textTransform: 'uppercase' },
+}); }

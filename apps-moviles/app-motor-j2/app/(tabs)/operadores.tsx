@@ -146,18 +146,18 @@ export default function OperadoresScreen() {
       </View>
 
       <View style={styles.filtersContainer}>
-        <Feather name="search" size={18} color="#006847" style={styles.filterIcon} />
+        <Feather name="search" size={18} color={theme.primary} style={styles.filterIcon} />
         <TextInput 
           style={styles.searchInput}
           value={search}
           onChangeText={setSearch}
           placeholder="Buscar por Nombre, Apodo o ECO..."
-          placeholderTextColor="#6B7280"
+          placeholderTextColor={theme.placeholderText}
         />
       </View>
 
       {loading ? (
-        <ActivityIndicator size="large" color="#006847" style={{ marginTop: 40 }} />
+        <ActivityIndicator size="large" color={theme.primary} style={{ marginTop: 40 }} />
       ) : (
         <FlatList
           data={filteredOperadores}
@@ -189,12 +189,12 @@ function getStyles(theme: any) { return StyleSheet.create({
   filtersContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.headerText,
+    backgroundColor: theme.inputBg,
     marginHorizontal: 20,
     paddingHorizontal: 15,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: theme.border,
+    borderColor: theme.inputBorder,
     marginBottom: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -203,12 +203,12 @@ function getStyles(theme: any) { return StyleSheet.create({
     elevation: 2
   },
   filterIcon: { marginRight: 10 },
-  searchInput: { flex: 1, color: theme.text, fontSize: 15, paddingVertical: 14 },
+  searchInput: { flex: 1, color: theme.inputText, fontSize: 15, paddingVertical: 14 },
 
   listPadding: { padding: 20, paddingBottom: 40 },
   
   card: { 
-    backgroundColor: theme.headerText, 
+    backgroundColor: theme.surface, 
     borderRadius: 16, 
     marginBottom: 16, 
     borderWidth: 1, 
@@ -224,7 +224,7 @@ function getStyles(theme: any) { return StyleSheet.create({
     flexDirection: 'row',
     padding: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#F0EBE1'
+    borderBottomColor: theme.border
   },
   avatarContainer: {
     marginRight: 16,
@@ -271,7 +271,7 @@ function getStyles(theme: any) { return StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: '#F0EBE1',
+    backgroundColor: theme.border,
     marginVertical: 8
   },
   unitText: {
@@ -293,7 +293,7 @@ function getStyles(theme: any) { return StyleSheet.create({
   },
   actionsContainer: {
     flexDirection: 'row',
-    backgroundColor: '#FAFAF5'
+    backgroundColor: theme.background
   },
   actionBtn: {
     flex: 1,

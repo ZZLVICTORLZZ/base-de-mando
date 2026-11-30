@@ -28,8 +28,13 @@ export type ThemeType =
   | 'terracotta';
 
 export interface ThemeColors {
+  isDark: boolean;
   background: string;
   surface: string;
+  inputBg: string;
+  inputBorder: string;
+  inputText: string;
+  placeholderText: string;
   primary: string;
   text: string;
   textMuted: string;
@@ -120,8 +125,13 @@ export const THEME_METADATA: Record<
 
 export const themes: Record<ThemeType, ThemeColors> = {
   classic: {
+    isDark: false,
     background: '#F5F5DC',
     surface: '#F5F5DC',
+    inputBg: '#FFFFFF',
+    inputBorder: '#D9D2C2',
+    inputText: '#0F172A',
+    placeholderText: '#64748B',
     primary: '#006847',
     text: '#000000',
     textMuted: '#4A4A4A',
@@ -133,10 +143,15 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#006847',
   },
   neon: {
+    isDark: true,
     background: '#0F172A',
     surface: '#1E293B',
+    inputBg: '#0B1220',
+    inputBorder: '#334155',
+    inputText: '#FFFFFF',
+    placeholderText: '#94A3B8',
     primary: '#10B981',
-    text: '#F8FAFC',
+    text: '#FFFFFF',
     textMuted: '#94A3B8',
     border: '#334155',
     danger: '#EF4444',
@@ -146,8 +161,13 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#10B981',
   },
   minimal: {
+    isDark: false,
     background: '#FFFFFF',
     surface: '#F8FAFC',
+    inputBg: '#FFFFFF',
+    inputBorder: '#CBD5E1',
+    inputText: '#0F172A',
+    placeholderText: '#64748B',
     primary: '#000000',
     text: '#0F172A',
     textMuted: '#64748B',
@@ -159,8 +179,13 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#000000',
   },
   industrial: {
+    isDark: false,
     background: '#FEF3C7',
     surface: '#FFFBEB',
+    inputBg: '#FFFFFF',
+    inputBorder: '#F59E0B',
+    inputText: '#1E293B',
+    placeholderText: '#64748B',
     primary: '#D97706',
     text: '#1E293B',
     textMuted: '#475569',
@@ -172,8 +197,13 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#D97706',
   },
   ocean: {
+    isDark: false,
     background: '#E0F2FE',
     surface: '#F0F9FF',
+    inputBg: '#FFFFFF',
+    inputBorder: '#7DD3FC',
+    inputText: '#082F49',
+    placeholderText: '#3B82F6',
     primary: '#0369A1',
     text: '#082F49',
     textMuted: '#1E40AF',
@@ -185,10 +215,15 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#0284C7',
   },
   midnight: {
+    isDark: true,
     background: '#0F0E17',
     surface: '#1A1829',
+    inputBg: '#121020',
+    inputBorder: '#4338CA',
+    inputText: '#FFFFFF',
+    placeholderText: '#A5B4FC',
     primary: '#7C3AED',
-    text: '#F5F3FF',
+    text: '#FFFFFF',
     textMuted: '#A5B4FC',
     border: '#4338CA',
     danger: '#F43F5E',
@@ -198,10 +233,15 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#8B5CF6',
   },
   ruby: {
+    isDark: true,
     background: '#1A0B0E',
     surface: '#2D1418',
+    inputBg: '#220E12',
+    inputBorder: '#9F1239',
+    inputText: '#FFFFFF',
+    placeholderText: '#FDA4AF',
     primary: '#E11D48',
-    text: '#FFF1F2',
+    text: '#FFFFFF',
     textMuted: '#FDA4AF',
     border: '#9F1239',
     danger: '#EF4444',
@@ -211,10 +251,15 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#FB7185',
   },
   forest: {
+    isDark: true,
     background: '#064E3B',
     surface: '#022C22',
+    inputBg: '#033A2C',
+    inputBorder: '#059669',
+    inputText: '#FFFFFF',
+    placeholderText: '#6EE7B7',
     primary: '#10B981',
-    text: '#ECFDF5',
+    text: '#FFFFFF',
     textMuted: '#6EE7B7',
     border: '#059669',
     danger: '#EF4444',
@@ -224,10 +269,15 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#34D399',
   },
   titanium: {
+    isDark: true,
     background: '#111827',
     surface: '#1F2937',
+    inputBg: '#0D131F',
+    inputBorder: '#4B5563',
+    inputText: '#FFFFFF',
+    placeholderText: '#9CA3AF',
     primary: '#F59E0B',
-    text: '#F9FAFB',
+    text: '#FFFFFF',
     textMuted: '#D1D5DB',
     border: '#374151',
     danger: '#EF4444',
@@ -237,8 +287,13 @@ export const themes: Record<ThemeType, ThemeColors> = {
     highlightText: '#FBBF24',
   },
   terracotta: {
+    isDark: false,
     background: '#FFF7ED',
     surface: '#FFEDD5',
+    inputBg: '#FFFFFF',
+    inputBorder: '#FDBA74',
+    inputText: '#431407',
+    placeholderText: '#9A3412',
     primary: '#C2410C',
     text: '#431407',
     textMuted: '#7C2D12',
@@ -555,14 +610,22 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
   );
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = payload.type === 'ROL' ? '#0033A0' : baseColor;
+  ctx.fillStyle = payload.type === 'OTP' ? '#000000' : payload.type === 'ROL' ? '#0033A0' : baseColor;
   ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
   ctx.fillText(
     `Fecha: ${payload.fechaStr || new Date().toLocaleDateString('es-MX')}`,
     logicalWidth - padding,
     cursorY
   );
-  cursorY += 16;
+  if (payload.type === 'OTP') {
+    const dayName = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][new Date().getDay()];
+    ctx.fillStyle = '#64748B';
+    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+    ctx.fillText(dayName, logicalWidth - padding, cursorY + 13);
+    cursorY += 22;
+  } else {
+    cursorY += 16;
+  }
 
   if (payload.obsGeneral) {
     ctx.fillStyle = '#FEF3C7';
@@ -775,42 +838,12 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
         ? parseInt(String(row.pax).replace(/[^0-9]/g, ''), 10)
         : NaN;
 
-      // NO. con indicador de capacidad si tiene PAX
+      // NO.
       const noCol = colCenters.no;
-      if (hasWrittenPax && !isNaN(paxNum) && unitCap > 0) {
-        const boxW = 26;
-        const boxH = 22;
-        const bx = noCol.center - boxW / 2;
-        const by = y + (rowHeight - boxH) / 2;
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(bx, by, boxW, boxH);
-
-        let ratio = 0.25;
-        let fillCol = '#EF4444';
-        if (paxNum >= unitCap) {
-          ratio = 1;
-          fillCol = '#10B981';
-        } else if (paxNum >= unitCap * 0.75) {
-          ratio = 0.75;
-          fillCol = '#F97316';
-        } else if (paxNum >= unitCap * 0.5) {
-          ratio = 0.5;
-          fillCol = '#F59E0B';
-        }
-        const fh = boxH * ratio;
-        ctx.fillStyle = fillCol;
-        ctx.fillRect(bx, by + (boxH - fh), boxW, fh);
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(String(row.no || ''), noCol.center, y + 24);
-      } else {
-        ctx.fillStyle = '#0F172A';
-        ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(String(row.no || ''), noCol.center, textY);
-      }
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(row.no || ''), noCol.center, textY);
 
       // FREC
       ctx.fillStyle = row.highlightColor ? '#0F172A' : baseColor;
@@ -819,7 +852,7 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
       ctx.fillText(String(row.frec || ''), colCenters.frec.center, textY);
 
       // HORA
-      ctx.fillStyle = row.highlightColor ? '#0F172A' : baseColor;
+      ctx.fillStyle = payload.type === 'OTP' ? '#000000' : row.highlightColor ? '#0F172A' : baseColor;
       ctx.font = '900 12px system-ui, -apple-system, sans-serif';
       ctx.fillText(String(row.horario || ''), colCenters.hora.center, textY);
 

@@ -80,12 +80,12 @@ const FrecModal = ({ visible, onClose, initialFrec, onSave, isDarkMode }: any) =
           </View>
           
           <TextInput 
-            style={[{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: theme.text, padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }]}
+            style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }}
             value={val}
             onChangeText={setVal}
             keyboardType="number-pad"
             placeholder="Ej. 15"
-            placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+            placeholderTextColor={theme.placeholderText}
             editable={!isSF}
             autoFocus={true}
           />
@@ -115,17 +115,20 @@ const FrecModal = ({ visible, onClose, initialFrec, onSave, isDarkMode }: any) =
 
 
 const ControlledCellInput = ({ value, onChangeText, onFocus, onBlur, autoFormatTime, ...props }: any) => {
-  const [localVal, setLocalVal] = React.useState(value);
-  
+  const [localVal, setLocalVal] = React.useState(value ?? '');
+  const isFocusedRef = React.useRef(false);
+
   React.useEffect(() => {
-    setLocalVal(value);
+    if (!isFocusedRef.current) {
+      setLocalVal(value ?? '');
+    }
   }, [value]);
 
   return (
-    <TextInput 
+    <TextInput
       {...props}
       value={localVal}
-      selectTextOnFocus={true}
+      selectTextOnFocus={false}
       onChangeText={(t) => {
         let nextVal = t;
         if (autoFormatTime) {
@@ -138,6 +141,7 @@ const ControlledCellInput = ({ value, onChangeText, onFocus, onBlur, autoFormatT
         onChangeText(nextVal);
       }}
       onBlur={(e) => {
+        isFocusedRef.current = false;
         if (autoFormatTime && localVal && !String(localVal).includes(':')) {
           const digits = String(localVal).replace(/[^0-9]/g, '');
           if (digits.length === 3) {
@@ -153,6 +157,7 @@ const ControlledCellInput = ({ value, onChangeText, onFocus, onBlur, autoFormatT
         if (onBlur) onBlur(e);
       }}
       onFocus={(e) => {
+        isFocusedRef.current = true;
         if (onFocus) onFocus(e);
       }}
     />
@@ -195,8 +200,8 @@ export default function EditorTREALScreen() {
 
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   
-  // Novedades: Modo Oscuro, Foco y Toasts
-  const [isDarkMode, setIsDarkMode] = useState(false);
+  // Tema oscuro automático acorde al tema elegido en Ajustes
+  const isDarkMode = theme.isDark;
   const [searchEco, setSearchEco] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const [nfcPaxModalVisible, setNfcPaxModalVisible] = useState(false);
@@ -250,19 +255,6 @@ export default function EditorTREALScreen() {
       if (channel) supabase.removeChannel(channel);
     };
   }, [activeRolId, rol_id]);
-
-  useEffect(() => {
-    // NfcManager.start() removed
-    AsyncStorage.getItem('TREAL_DARK_MODE').then(val => {
-      if (val === 'true') setIsDarkMode(true);
-    });
-  }, []);
-
-  const toggleDarkMode = () => {
-    const next = !isDarkMode;
-    setIsDarkMode(next);
-    AsyncStorage.setItem('TREAL_DARK_MODE', String(next));
-  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -616,9 +608,9 @@ export default function EditorTREALScreen() {
   const isIndios = plantillaName.toLowerCase().includes('indios');
   const isLagos = plantillaName.toLowerCase().includes('lagos');
   
-  // Marcatextos
+  // Marcatextos (solo 3 colores: Azul, Amarillo, Rojo)
   const [activeColor, setActiveColor] = useState<string | null>(null);
-  const COLORS = ['#FFEB3B', '#00E676', '#00E5FF', '#FF4081', '#FF9100'];
+  const COLORS = ['#3B82F6', '#FACC15', '#EF4444'];
   const [creadorName, setCreadorName] = useState<string>('');
 
 // Exportación
@@ -1707,80 +1699,16 @@ export default function EditorTREALScreen() {
   }, [rows, unidadesList]);
 
   const renderTurnoIndicator = (row: any, isDark: boolean = false, isExport: boolean = false) => {
-    const ecoClean = String(row.eco || '').replace(/[^0-9]/g, '');
-    const unitCap = ecoClean ? (unidadesMap[ecoClean] || 0) : 0;
-    const hasWrittenPax = row.pax !== undefined && row.pax !== null && String(row.pax).trim() !== '';
-    const paxNum = hasWrittenPax ? parseInt(String(row.pax).replace(/[^0-9]/g, '')) : NaN;
-
-    let fillHeight = '0%';
-    let fillColor = 'transparent';
-    let showBox = false;
-
-    if (hasWrittenPax && !isNaN(paxNum) && unitCap > 0) {
-      showBox = true;
-      if (paxNum >= unitCap) {
-        fillHeight = '100%';
-        fillColor = '#10b981';
-      } else if (paxNum >= unitCap * 0.75) {
-        fillHeight = '75%';
-        fillColor = '#f97316';
-      } else if (paxNum >= unitCap * 0.5) {
-        fillHeight = '50%';
-        fillColor = '#f59e0b';
-      } else {
-        fillHeight = '25%';
-        fillColor = '#ef4444';
-      }
-    }
-
     return (
       <View style={{ flex: 0.4, alignItems: 'center', justifyContent: 'center' }}>
-        {showBox ? (
-          <View style={{
-            width: 28,
-            height: 24,
-            borderRadius: 4,
-            overflow: 'hidden',
-            borderWidth: 1,
-            borderColor: isDark ? '#555' : '#CBD5E1',
-            justifyContent: 'center',
-            alignItems: 'center',
-            backgroundColor: '#000',
-            position: 'relative'
-          }}>
-            <View style={{
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: fillHeight as any,
-              backgroundColor: fillColor
-            }} />
-            <Text style={[
-              styles.td,
-              { 
-                fontWeight: 'bold', 
-                fontSize: 13, 
-                zIndex: 1,
-                color: '#fff',
-                textShadowColor: 'rgba(0, 0, 0, 0.6)',
-                textShadowOffset: { width: 0, height: 1 },
-                textShadowRadius: 2
-              }
-            ]}>
-              {row.no}
-            </Text>
-          </View>
-        ) : (
-          <Text style={[
-            styles.td, 
-            { fontWeight: 'bold' }, 
-            isDark && { color: theme.text },
-            isExport && { color: theme.text }
-          ]}>
-            {row.no}
-          </Text>
-        )}
+        <Text style={[
+          styles.td, 
+          { fontWeight: 'bold' }, 
+          isDark && { color: theme.text },
+          isExport && { color: '#0f172a' }
+        ]}>
+          {row.no}
+        </Text>
       </View>
     );
   };
@@ -1795,30 +1723,25 @@ export default function EditorTREALScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <SafeAreaView style={[styles.container, isDarkMode && { backgroundColor: "#1A1A1A" }]}>
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
         <View style={[styles.header, { borderBottomWidth: 4, borderBottomColor: '#ef4444', backgroundColor: theme.surface }]}>
           <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
             <Feather name="arrow-left" size={24} color="#ef4444" />
           </TouchableOpacity>
           <View style={{ alignItems: 'center' }}>
             <Text style={[styles.title, { color: theme.danger || '#ef4444' }]}>🔴 TREAL - {plantillaName}</Text>
-            {tipoRolName ? <Text style={{ fontSize: 11, color: isDarkMode ? '#aaa' : '#64748b', fontWeight: 'bold' }}>Rol: {tipoRolName}</Text> : null}
+            {tipoRolName ? <Text style={{ fontSize: 11, color: theme.textMuted, fontWeight: 'bold' }}>Rol: {tipoRolName}</Text> : null}
             
             {lastSavedTime ? <Text style={{ fontSize: 10, color: '#10b981', fontWeight: 'bold' }}>⚡ Guardado {lastSavedTime}</Text> : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: syncStatus === 'online' ? '#10b981' : syncStatus === 'syncing' ? '#3b82f6' : '#f59e0b', marginRight: 4 }} />
-              <Text style={{ fontSize: 10, color: isDarkMode ? '#aaa' : '#64748b' }}>
+              <Text style={{ fontSize: 10, color: theme.textMuted }}>
                 {syncStatus === 'online' ? 'En línea' : syncStatus === 'syncing' ? 'Sincronizando...' : 'Sin conexión (Guardando local)'}
               </Text>
             </View>
 
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
-            <TouchableOpacity onPress={toggleDarkMode}>
-              <Feather name={isDarkMode ? 'sun' : 'moon'} size={24} color={isDarkMode ? theme.background : theme.primary} />
-            </TouchableOpacity>
-            <View style={{ width: 10 }} />
-          </View>
+          <View style={{ width: 32 }} />
         </View>
 
         {!isExporting && (
@@ -2076,7 +1999,7 @@ export default function EditorTREALScreen() {
             extraData={rows}
             keyExtractor={item => item.id}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[styles.content, { backgroundColor: isDarkMode ? '#1A1A1A' : theme.background }]}
+            contentContainerStyle={[styles.content, { backgroundColor: theme.background }]}
             onScrollBeginDrag={() => setExpandedRowId(null)}
             initialNumToRender={20}
             maxToRenderPerBatch={15}
@@ -2087,11 +2010,11 @@ export default function EditorTREALScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 4, marginLeft: 6 }}>
                   <TouchableOpacity activeOpacity={0.65} style={{ backgroundColor: '#10b981', justifyContent: 'center', alignItems: 'center', width: 62, height: '90%', borderRadius: 8, marginRight: 6 }} onPress={() => { swipeableRefs.current.get(row.id)?.close(); handleInsertRow(index); }}>
                     <Feather name="plus-circle" size={20} color="#fff" />
-                    <Text style={{ color: theme.headerText, fontSize: 10, fontWeight: '900', marginTop: 2 }}>Insertar</Text>
+                    <Text style={{ color: '#fff', fontSize: 10, fontWeight: '900', marginTop: 2 }}>Insertar</Text>
                   </TouchableOpacity>
                   <TouchableOpacity activeOpacity={0.65} style={{ backgroundColor: '#ef4444', justifyContent: 'center', alignItems: 'center', width: 62, height: '90%', borderRadius: 8 }} onPress={() => handleRemoveRow(row.id)}>
                     <Feather name="trash-2" size={20} color="#fff" />
-                    <Text style={{ color: theme.headerText, fontSize: 10, fontWeight: '900', marginTop: 2 }}>Borrar</Text>
+                    <Text style={{ color: '#fff', fontSize: 10, fontWeight: '900', marginTop: 2 }}>Borrar</Text>
                   </TouchableOpacity>
                 </View>
               );
@@ -2107,13 +2030,18 @@ export default function EditorTREALScreen() {
                   }
                 }}
                 renderRightActions={!isReadOnly ? renderRightActions : undefined} friction={1.5} rightThreshold={25} overshootRight={false}>
-              <View
+              <Pressable
+                onPress={() => {
+                  if (activeColor && !isReadOnly && isAllowedToEdit) {
+                    handleApplyColor(row.id);
+                  }
+                }}
                 style={[
-                  styles.tableRow, 
-                  isDarkMode && { backgroundColor: theme.surface, borderBottomColor: theme.border },
+                  styles.tableRow,
+                  { backgroundColor: theme.surface, borderBottomColor: theme.border },
                   row.highlightColor && { backgroundColor: row.highlightColor },
                   row.es_manual && { borderWidth: 2, borderColor: '#ef4444', borderStyle: 'dashed' },
-                  row.isGhost && { opacity: 0.35, backgroundColor: isDarkMode ? '#333' : '#f8fafc' },
+                  row.isGhost && { opacity: 0.35, backgroundColor: theme.isDark ? theme.inputBg : '#f8fafc' },
                   searchEco.trim() !== '' && String(row.eco) !== searchEco.trim() && { opacity: 0.15 }
                 ]}
               >
@@ -2133,14 +2061,13 @@ export default function EditorTREALScreen() {
                   <TouchableOpacity 
                     activeOpacity={0.65}
                     hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                    style={[styles.inputCell, row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent' } : { backgroundColor: theme.surface, borderColor: theme.border }, { justifyContent: 'center', paddingVertical: 9 }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
+                    style={[styles.inputCell, row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent' } : { backgroundColor: theme.inputBg, borderColor: theme.inputBorder }, { justifyContent: 'center', paddingVertical: 9 }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                     onPress={() => {
-                      if (activeColor) { handleApplyColor(row.id); return; }
                       handleOpenFrecSelector(row.id, row.frec);
                     }}
                     disabled={isReadOnly}
                   >
-                    <Text style={[{ color: theme.text, fontWeight: '900', textAlign: 'center', fontSize: 13 }, { color: theme.text }, row.highlightColor && { color: '#0f172a' }]}>
+                    <Text style={[{ color: theme.inputText, fontWeight: '900', textAlign: 'center', fontSize: 13 }, row.highlightColor && { color: '#0f172a' }]}>
                       {row.frec || '---'}
                     </Text>
                   </TouchableOpacity>
@@ -2148,7 +2075,7 @@ export default function EditorTREALScreen() {
 
                 <View style={{ flex: 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
                   <ControlledCellInput
-                    style={[styles.inputCell, { flex: 1, color: theme.text, fontWeight: '900', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent', color: '#0f172a' } : { backgroundColor: theme.surface, borderColor: theme.border, color: theme.text }, (isReadOnly || (!row.es_manual && userAccessLevel < 10)) && { opacity: 0.8, borderColor: 'transparent' }]}
+                    style={[styles.inputCell, { flex: 1, color: theme.inputText, fontWeight: '900', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent', color: '#0f172a' } : { backgroundColor: theme.inputBg, borderColor: theme.inputBorder, color: theme.inputText }, (isReadOnly || (!row.es_manual && userAccessLevel < 10)) && { opacity: 0.8, borderColor: 'transparent' }]}
                     value={row.horario}
                     autoFormatTime={true}
                     onChangeText={(t: string) => handleUpdateField(row.id, 'horario', t)}
@@ -2165,37 +2092,46 @@ export default function EditorTREALScreen() {
                   />
                 </View>
                 
-                <View style={{ flex: 0.85, paddingHorizontal: 2 }}>
-                  <TouchableOpacity 
-                    activeOpacity={0.65}
-                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                    style={[styles.inputCell, { justifyContent: 'center', paddingVertical: 9 }, row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent' } : { backgroundColor: theme.surface, borderColor: theme.border }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
-                    onPress={() => {
-                      if (activeColor) { handleApplyColor(row.id); return; }
-                      if (isReadOnly || !isAllowedToEdit) return;
-                      if (!row.es_manual && !row.isGhost && row.eco && userAccessLevel < 10) {
-                        Alert.alert('Registro Protegido', 'Solo un Administrador (Nivel 10) puede modificar el número económico de un registro QR.');
-                        return;
-                      }
-                      if (row.es_manual || row.isGhost || !row.eco) {
+                <View style={{ flex: 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
+                  {(row.isGhost || !row.eco) ? (
+                    <TouchableOpacity 
+                      activeOpacity={0.65}
+                      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                      style={[styles.inputCell, { justifyContent: 'center', paddingVertical: 9 }, row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent' } : { backgroundColor: theme.inputBg, borderColor: theme.inputBorder }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
+                      onPress={() => {
+                        if (isReadOnly || !isAllowedToEdit) return;
                         setManualTargetRowId(row.id);
                         setManualInsertAfterIndex(null);
                         setManualEcoInput(String(row.eco || ''));
                         setManualPaxInput(String(row.pax || ''));
                         setManualObsInput(String(row.observaciones || ''));
                         setManualModalVisible(true);
-                        return;
-                      }
-                      setSelectedRowIdForEco(row.id);
-                      setEcoInputValue(String(row.eco || ''));
-                      setEcoModalVisible(true);
-                    }}
-                    disabled={isReadOnly}
-                  >
-                    <Text style={[{ color: theme.text, fontWeight: '900', textAlign: 'center', fontSize: 13 }, !row.eco && { color: isDarkMode ? "#666" : "#475569" }, isDarkMode && row.eco && { color: theme.text }, row.highlightColor && { color: '#0f172a' }]}>
-                      {row.eco ? String(row.eco) : '--'}
-                    </Text>
-                  </TouchableOpacity>
+                      }}
+                      disabled={isReadOnly}
+                    >
+                      <Text style={[{ color: theme.placeholderText, fontWeight: '900', textAlign: 'center', fontSize: 13 }, row.highlightColor && { color: '#0f172a' }]}>
+                        --
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <ControlledCellInput
+                      style={[styles.inputCell, { flex: 1, color: theme.inputText, fontWeight: '900', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent', color: '#0f172a' } : { backgroundColor: theme.inputBg, borderColor: theme.inputBorder, color: theme.inputText }, (isReadOnly || (!row.es_manual && userAccessLevel < 10)) && { opacity: 0.8, borderColor: 'transparent' }]}
+                      value={row.eco ? String(row.eco) : ''}
+                      onChangeText={(t: string) => handleUpdateField(row.id, 'eco', t)}
+                      onFocus={() => {
+                        if (!row.es_manual && userAccessLevel < 10) {
+                          Alert.alert('Registro Protegido', 'Solo un Administrador (Nivel 10) puede modificar el número económico de un registro QR.');
+                        } else {
+                          toggleExpand(null);
+                        }
+                      }}
+                      editable={!isReadOnly && isAllowedToEdit && (row.es_manual || userAccessLevel >= 10)}
+                      keyboardType="number-pad"
+                      maxLength={4}
+                      placeholder="--"
+                      placeholderTextColor={theme.placeholderText}
+                    />
+                  )}
                 </View>
 
                 {!isIndios && (
@@ -2205,20 +2141,18 @@ export default function EditorTREALScreen() {
                       hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                       style={[
                         styles.inputCell, 
-                        { justifyContent: 'center', paddingVertical: 9 }, 
+                        { justifyContent: 'center', paddingVertical: 9, backgroundColor: row.highlightColor ? 'transparent' : theme.inputBg }, 
                         row.ruta === 'MEX' ? { borderColor: '#10b981' } : row.ruta === 'REY' ? { borderColor: '#ef4444' } : { borderColor: '#a855f7' },
-                        isDarkMode && { backgroundColor: '#333', borderColor: '#444' },
                         isReadOnly && { opacity: 0.8, borderColor: 'transparent' }
                       ]}
                       onPress={() => {
-                        if (activeColor) { handleApplyColor(row.id); return; }
                         handleToggleRuta(row.id);
                       }}
                       disabled={isReadOnly}
                     >
                       <Text style={[
                         { fontWeight: '900', textAlign: 'center', fontSize: 13 },
-                        row.highlightColor ? { color: '#0f172a' } : (row.ruta === 'MEX' ? { color: '#10b981' } : row.ruta === 'REY' ? { color: '#ef4444' } : { color: isDarkMode ? '#aaa' : '#475569' })
+                        row.highlightColor ? { color: '#0f172a' } : (row.ruta === 'MEX' ? { color: '#10b981' } : row.ruta === 'REY' ? { color: '#ef4444' } : { color: theme.textMuted })
                       ]}>
                         {row.ruta || '---'}
                       </Text>
@@ -2239,8 +2173,8 @@ export default function EditorTREALScreen() {
                             style={[
                               styles.inputCell, 
                               { paddingVertical: 9, fontSize: 13, width: '100%', textAlign: 'center' },
-                              hasWrittenPax ? { color: theme.text, fontWeight: '900' } : { color: '#94a3b8', fontStyle: 'italic', opacity: unitCap > 0 ? 0.9 : 1 },
-                              row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent', color: '#0f172a' } : { backgroundColor: theme.surface, borderColor: theme.border, color: hasWrittenPax ? theme.text : '#888' },
+                              hasWrittenPax ? { color: theme.inputText, fontWeight: '900' } : { color: theme.placeholderText, fontStyle: 'italic', opacity: unitCap > 0 ? 0.9 : 1 },
+                              row.highlightColor ? { backgroundColor: 'transparent', borderColor: 'transparent', color: '#0f172a' } : { backgroundColor: theme.inputBg, borderColor: theme.inputBorder, color: hasWrittenPax ? theme.inputText : theme.placeholderText },
                               isReadOnly && { opacity: 0.8, borderColor: 'transparent' }
                             ]}
                             value={hasWrittenPax ? String(row.pax) : ''}
@@ -2250,7 +2184,7 @@ export default function EditorTREALScreen() {
                             keyboardType="number-pad"
                             maxLength={3}
                             placeholder={unitCap > 0 ? `${unitCap}` : '--'}
-                            placeholderTextColor={unitCap > 0 ? theme.textMuted : theme.textMuted}
+                            placeholderTextColor={theme.placeholderText}
                           />
                         </View>
                       );
@@ -2265,11 +2199,10 @@ export default function EditorTREALScreen() {
                       hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                       style={{ padding: 6, backgroundColor: row.observaciones ? '#eab30820' : 'transparent', borderRadius: 8 }}
                       onPress={() => {
-                        if (activeColor) { handleApplyColor(row.id); return; }
                         handleOpenObsModal(row.id, row.observaciones);
                       }}
                     >
-                      <Feather name="message-square" size={16} color={row.observaciones ? '#eab308' : '#64748b'} />
+                      <Feather name="message-square" size={16} color={row.observaciones ? '#eab308' : theme.textMuted} />
                     </TouchableOpacity>
                     {row.photoUrl ? (
                       <TouchableOpacity 
@@ -2341,7 +2274,7 @@ export default function EditorTREALScreen() {
                     </TouchableOpacity>
                   </View>
                 )}
-              </View>
+              </Pressable>
               </Swipeable>
               </View>
               );
@@ -2358,7 +2291,7 @@ export default function EditorTREALScreen() {
 
             <View style={{ flexDirection: 'row', gap: 15 }}>
               <TouchableOpacity 
-                style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255, 255, 255, 0.95)', paddingVertical: 3, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: '#f97316', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 3, elevation: 4 }} 
+                style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface, paddingVertical: 3, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: '#f97316', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 3, elevation: 4 }} 
                 onPress={handleAddRow}
               >
                 <Feather name="plus" size={16} color="#f97316" />
@@ -2389,13 +2322,13 @@ export default function EditorTREALScreen() {
           </View>
         )}
 
-        <View style={[styles.footer, isDarkMode && { backgroundColor: '#1A1A1A', borderTopColor: '#333' }]}>
+        <View style={[styles.footer, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
           <TouchableOpacity style={styles.btnShare} onPress={exportToWhatsApp}>
-            <Feather name="share-2" size={20} color="#fff" />
+            <Feather name="share-2" size={20} color={theme.headerText} />
           </TouchableOpacity>
           {(!isReadOnly && isAllowedToEdit) && (
             <TouchableOpacity style={[styles.btnGuardar, saving && { opacity: 0.7 }]} onPress={handleSaveTREAL} disabled={saving}>
-              {saving ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.btnGuardarText}>{saving ? 'Guardando...' : 'Guardar'}</Text>}
+              {saving ? <ActivityIndicator color={theme.headerText} size="small" /> : <Text style={styles.btnGuardarText}>{saving ? 'Guardando...' : 'Guardar'}</Text>}
             </TouchableOpacity>
           )}
         </View>
@@ -2410,21 +2343,21 @@ export default function EditorTREALScreen() {
         {/* Modal Observaciones */}
         <Modal visible={obsModalVisible} animationType="none" transparent={true} onRequestClose={() => setObsModalVisible(false)}>
           <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}>
-            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30 }, { backgroundColor: theme.surface }]}>
+            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30, backgroundColor: theme.surface }]}>
               <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
                 <Text style={[styles.modalTitle, { color: theme.text }]}>Observaciones</Text>
                 <TouchableOpacity onPress={() => setObsModalVisible(false)}>
-                  <Feather name="x" size={24} color="#94a3b8" />
+                  <Feather name="x" size={24} color={theme.textMuted} />
                 </TouchableOpacity>
               </View>
               
               <TextInput 
                 autoFocus={true}
-                style={{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: theme.text, padding: 18, fontSize: 16, marginBottom: 25, textAlignVertical: 'top' }}
+                style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 18, fontSize: 16, marginBottom: 25, textAlignVertical: 'top' }}
                 value={obsInputValue}
                 onChangeText={setObsInputValue}
                 placeholder="Ej. Salió a ruta 3 min tarde..."
-                placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+                placeholderTextColor={theme.placeholderText}
                 multiline={true}
                 numberOfLines={4}
               />
@@ -2439,20 +2372,20 @@ export default function EditorTREALScreen() {
         {/* Modal ECO */}
         <Modal visible={ecoModalVisible} animationType="none" transparent={true} onRequestClose={() => setEcoModalVisible(false)}>
           <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}>
-            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30 }, { backgroundColor: theme.surface }]}>
+            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30, backgroundColor: theme.surface }]}>
               <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
                 <Text style={[styles.modalTitle, { color: theme.text }]}>Unidad (ECO)</Text>
                 <TouchableOpacity onPress={() => setEcoModalVisible(false)}>
-                  <Feather name="x" size={24} color="#94a3b8" />
+                  <Feather name="x" size={24} color={theme.textMuted} />
                 </TouchableOpacity>
               </View>
               
               <TextInput 
-                style={[{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: theme.text, padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }]}
+                style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }}
                 value={ecoInputValue}
                 onChangeText={setEcoInputValue}
                 placeholder="Ej. 1320"
-                placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+                placeholderTextColor={theme.placeholderText}
                 keyboardType="number-pad"
                 autoFocus={true}
               />
@@ -2519,11 +2452,11 @@ export default function EditorTREALScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 12, fontWeight: '800', color: theme.textMuted, marginBottom: 6 }}>UNIDAD (ECO) *</Text>
                   <TextInput
-                    style={{ backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: theme.text, padding: 14, fontSize: 20, fontWeight: '900', textAlign: 'center' }}
+                    style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 14, fontSize: 20, fontWeight: '900', textAlign: 'center' }}
                     value={manualEcoInput}
                     onChangeText={setManualEcoInput}
                     placeholder="Ej. 1320"
-                    placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+                    placeholderTextColor={theme.placeholderText}
                     keyboardType="number-pad"
                     autoFocus={true}
                   />
@@ -2532,11 +2465,11 @@ export default function EditorTREALScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 12, fontWeight: '800', color: theme.textMuted, marginBottom: 6 }}>PASAJEROS (PAX)</Text>
                     <TextInput
-                      style={{ backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: theme.text, padding: 14, fontSize: 20, fontWeight: '900', textAlign: 'center' }}
+                      style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 14, fontSize: 20, fontWeight: '900', textAlign: 'center' }}
                       value={manualPaxInput}
                       onChangeText={setManualPaxInput}
                       placeholder="Ej. 18"
-                      placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+                      placeholderTextColor={theme.placeholderText}
                       keyboardType="number-pad"
                       maxLength={3}
                     />
@@ -2548,11 +2481,11 @@ export default function EditorTREALScreen() {
                 JUSTIFICACIÓN EN OBSERVACIONES (OBLIGATORIA) *
               </Text>
               <TextInput
-                style={{ backgroundColor: theme.background, borderWidth: 1.5, borderColor: '#f97316', borderRadius: 12, color: theme.text, padding: 14, fontSize: 15, marginBottom: 18, minHeight: 80, textAlignVertical: 'top' }}
+                style={{ backgroundColor: theme.inputBg, borderWidth: 1.5, borderColor: '#f97316', borderRadius: 12, color: theme.inputText, padding: 14, fontSize: 15, marginBottom: 18, minHeight: 80, textAlignVertical: 'top' }}
                 value={manualObsInput}
                 onChangeText={setManualObsInput}
                 placeholder="Explica por qué se realiza el registro manual (ej. QR dañado, unidad sin etiqueta)..."
-                placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+                placeholderTextColor={theme.placeholderText}
                 multiline={true}
                 numberOfLines={3}
               />
@@ -2602,7 +2535,7 @@ export default function EditorTREALScreen() {
             <Text style={{ fontSize: 14, color: theme.textMuted, marginBottom: 20, textAlign: 'center' }}>Ingresa la cantidad de pasajeros de esta unidad</Text>
             
             <TextInput
-              style={{ width: '100%', height: 60, backgroundColor: theme.surface, borderRadius: 12, textAlign: 'center', fontSize: 28, fontWeight: 'bold', color: theme.text, marginBottom: 20 }}
+              style={{ width: '100%', height: 60, backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, textAlign: 'center', fontSize: 28, fontWeight: 'bold', color: theme.inputText, marginBottom: 20 }}
               keyboardType="number-pad"
               ref={paxInputRef}
               value={nfcPaxValue}
@@ -2677,14 +2610,14 @@ function getStyles(theme: any) { return StyleSheet.create({
   tableRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: theme.border, borderRadius: 8, marginBottom: 8, backgroundColor: theme.background },
   td: { color: theme.text, fontSize: 12, textAlign: 'center' },
   inputCell: {
-    backgroundColor: theme.surface,
+    backgroundColor: theme.inputBg,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: theme.border,
+    borderColor: theme.inputBorder,
     paddingVertical: 8,
     paddingHorizontal: 4,
     fontSize: 14,
-    color: theme.text,
+    color: theme.inputText,
     textAlign: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
@@ -2698,11 +2631,11 @@ function getStyles(theme: any) { return StyleSheet.create({
   btnShare: { flex: 1, backgroundColor: theme.primary, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 6, gap: 4 },
   btnGuardar: { flex: 1, backgroundColor: theme.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, borderRadius: 6, gap: 4 },
   btnGuardarText: { color: theme.headerText, fontSize: 9.5, fontWeight: 'bold' },
-  marcatextosContainer: { position: 'absolute', bottom: 100, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12, backgroundColor: 'rgba(255, 255, 255, 0.95)', gap: 15, borderRadius: 30, zIndex: 100, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.1, shadowRadius: 5, elevation: 8, borderWidth: 1, borderColor: theme.border },
-  colorCircle: { width: 24, height: 24, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  marcatextosContainer: { position: 'absolute', bottom: 100, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12, backgroundColor: theme.surface, gap: 15, borderRadius: 30, zIndex: 100, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 8, borderWidth: 1, borderColor: theme.border },
+  colorCircle: { width: 26, height: 26, borderRadius: 13, justifyContent: 'center', alignItems: 'center' },
   colorCircleActive: {
     borderWidth: 3,
-    borderColor: '#0f172a',
+    borderColor: theme.isDark ? '#FFFFFF' : '#0f172a',
     transform: [{ scale: 1.2 }]
   },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },

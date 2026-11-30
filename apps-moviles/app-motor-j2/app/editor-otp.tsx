@@ -49,22 +49,22 @@ const FrecModal = ({ visible, onClose, initialFrec, onSave, isDarkMode }: any) =
   return (
     <Modal visible={visible} animationType="none" transparent={true} onRequestClose={onClose}>
       <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}>
-        <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30 }, isDarkMode && { backgroundColor: '#222' }]}>
-          <View style={[styles.modalHeader, isDarkMode && { borderBottomColor: '#333' }]}>
-            <Text style={[styles.modalTitle, isDarkMode && { color: theme.text }]}>Configurar Frecuencia</Text>
+        <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30, backgroundColor: theme.surface }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Configurar Frecuencia</Text>
             <TouchableOpacity onPress={onClose}>
-              <Feather name="x" size={24} color="#94a3b8" />
+              <Feather name="x" size={24} color={theme.textMuted} />
             </TouchableOpacity>
           </View>
           
           <TextInput 
-            style={[{ backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: '#0f172a', padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }, {}]}
+            style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }}
             value={val}
             onChangeText={setVal}
             keyboardType="number-pad"
             maxLength={2}
             placeholder="Ej. 15"
-            placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+            placeholderTextColor={theme.placeholderText}
             editable={!isSF}
             autoFocus={true}
           />
@@ -94,17 +94,20 @@ const FrecModal = ({ visible, onClose, initialFrec, onSave, isDarkMode }: any) =
 
 
 const ControlledCellInput = ({ value, onChangeText, onFocus, onBlur, autoFormatTime, ...props }: any) => {
-  const [localVal, setLocalVal] = React.useState(value);
-  
+  const [localVal, setLocalVal] = React.useState(value ?? '');
+  const isFocusedRef = React.useRef(false);
+
   React.useEffect(() => {
-    setLocalVal(value);
+    if (!isFocusedRef.current) {
+      setLocalVal(value ?? '');
+    }
   }, [value]);
 
   return (
-    <TextInput 
+    <TextInput
       {...props}
       value={localVal}
-      selectTextOnFocus={true}
+      selectTextOnFocus={false}
       onChangeText={(t) => {
         let nextVal = t;
         if (autoFormatTime) {
@@ -117,21 +120,24 @@ const ControlledCellInput = ({ value, onChangeText, onFocus, onBlur, autoFormatT
         onChangeText(nextVal);
       }}
       onBlur={(e) => {
+        isFocusedRef.current = false;
+        let finalVal = localVal;
         if (autoFormatTime && localVal && !String(localVal).includes(':')) {
           const digits = String(localVal).replace(/[^0-9]/g, '');
           if (digits.length === 3) {
-            const formatted = `0${digits.substring(0, 1)}:${digits.substring(1, 3)}`;
-            setLocalVal(formatted);
-            onChangeText(formatted);
+            finalVal = `0${digits.substring(0, 1)}:${digits.substring(1, 3)}`;
+            setLocalVal(finalVal);
+            onChangeText(finalVal);
           } else if (digits.length === 4) {
-            const formatted = `${digits.substring(0, 2)}:${digits.substring(2, 4)}`;
-            setLocalVal(formatted);
-            onChangeText(formatted);
+            finalVal = `${digits.substring(0, 2)}:${digits.substring(2, 4)}`;
+            setLocalVal(finalVal);
+            onChangeText(finalVal);
           }
         }
         if (onBlur) onBlur(e);
       }}
       onFocus={(e) => {
+        isFocusedRef.current = true;
         if (onFocus) onFocus(e);
       }}
     />
@@ -165,8 +171,8 @@ export default function EditorOTPScreen() {
 
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   
-  // Novedades: Modo Oscuro, Foco y Toasts
-  const [isDarkMode, setIsDarkMode] = useState(false);
+  // Tema oscuro automático acorde al tema elegido en Ajustes
+  const isDarkMode = theme.isDark;
   const [searchEco, setSearchEco] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const [activeRolId, setActiveRolId] = useState<string | null>((rol_id as string) || null);
@@ -207,18 +213,6 @@ export default function EditorOTPScreen() {
     };
   }, [activeRolId, rol_id]);
 
-  useEffect(() => {
-    AsyncStorage.getItem('OTP_DARK_MODE').then(val => {
-      if (val === 'true') setIsDarkMode(true);
-    });
-  }, []);
-
-  const toggleDarkMode = () => {
-    const next = !isDarkMode;
-    setIsDarkMode(next);
-    AsyncStorage.setItem('OTP_DARK_MODE', String(next));
-  };
-
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(''), 2000);
@@ -233,9 +227,9 @@ export default function EditorOTPScreen() {
   const isIndios = plantillaName.toLowerCase().includes('indios');
   const isLagos = plantillaName.toLowerCase().includes('lagos');
   
-  // Marcatextos
+  // Marcatextos (solo 3 colores: Azul, Amarillo, Rojo)
   const [activeColor, setActiveColor] = useState<string | null>(null);
-  const COLORS = ['#FF1493', '#00FFFF', '#39FF14', '#FFFF00', '#FF8C00', '#8A2BE2', '#FF4500'];
+  const COLORS = ['#3B82F6', '#FACC15', '#EF4444'];
   const [creadorName, setCreadorName] = useState<string>('');
 
 // Exportación
@@ -1064,80 +1058,16 @@ export default function EditorOTPScreen() {
   }, [rows, unidadesList]);
 
   const renderTurnoIndicator = (row: any, isDark: boolean = false, isExport: boolean = false) => {
-    const ecoClean = String(row.eco || '').replace(/[^0-9]/g, '');
-    const unitCap = ecoClean ? (unidadesMap[ecoClean] || 0) : 0;
-    const hasWrittenPax = row.pax !== undefined && row.pax !== null && String(row.pax).trim() !== '';
-    const paxNum = hasWrittenPax ? parseInt(String(row.pax).replace(/[^0-9]/g, '')) : NaN;
-
-    let fillHeight = '0%';
-    let fillColor = 'transparent';
-    let showBox = false;
-
-    if (hasWrittenPax && !isNaN(paxNum) && unitCap > 0) {
-      showBox = true;
-      if (paxNum >= unitCap) {
-        fillHeight = '100%';
-        fillColor = '#10b981';
-      } else if (paxNum >= unitCap * 0.75) {
-        fillHeight = '75%';
-        fillColor = '#f97316';
-      } else if (paxNum >= unitCap * 0.5) {
-        fillHeight = '50%';
-        fillColor = '#f59e0b';
-      } else {
-        fillHeight = '25%';
-        fillColor = '#ef4444';
-      }
-    }
-
     return (
       <View style={{ flex: 0.4, alignItems: 'center', justifyContent: 'center' }}>
-        {showBox ? (
-          <View style={{
-            width: 28,
-            height: 24,
-            borderRadius: 4,
-            overflow: 'hidden',
-            borderWidth: 1,
-            borderColor: isDark ? '#555' : '#CBD5E1',
-            justifyContent: 'center',
-            alignItems: 'center',
-            backgroundColor: '#000',
-            position: 'relative'
-          }}>
-            <View style={{
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: fillHeight as any,
-              backgroundColor: fillColor
-            }} />
-            <Text style={[
-              styles.td,
-              { 
-                fontWeight: 'bold', 
-                fontSize: 13, 
-                zIndex: 1,
-                color: '#fff',
-                textShadowColor: 'rgba(0, 0, 0, 0.6)',
-                textShadowOffset: { width: 0, height: 1 },
-                textShadowRadius: 2
-              }
-            ]}>
-              {row.no}
-            </Text>
-          </View>
-        ) : (
-          <Text style={[
-            styles.td, 
-            { fontWeight: 'bold' }, 
-            isDark && { color: theme.text },
-            isExport && { color: '#0f172a' }
-          ]}>
-            {row.no}
-          </Text>
-        )}
+        <Text style={[
+          styles.td, 
+          { fontWeight: 'bold' }, 
+          isDark && { color: theme.text },
+          isExport && { color: '#0f172a' }
+        ]}>
+          {row.no}
+        </Text>
       </View>
     );
   };
@@ -1152,30 +1082,25 @@ export default function EditorOTPScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <SafeAreaView style={[styles.container, isDarkMode && { backgroundColor: "#1A1A1A" }]}>
-        <View style={[styles.header, isDarkMode && { backgroundColor: '#1A1A1A', borderBottomColor: '#333' }]}>
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+        <View style={[styles.header, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
           <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-            <Feather name="arrow-left" size={24} color="#006847" />
+            <Feather name="arrow-left" size={24} color={theme.primary} />
           </TouchableOpacity>
           <View style={{ alignItems: 'center' }}>
-            <Text style={[styles.title, isDarkMode && { color: "#F5F5DC" }]}>OTP - {plantillaName}</Text>
-            {tipoRolName ? <Text style={{ fontSize: 11, color: isDarkMode ? '#aaa' : '#64748b', fontWeight: 'bold' }}>Rol: {tipoRolName}</Text> : null}
+            <Text style={[styles.title, { color: theme.text }]}>OTP - {plantillaName}</Text>
+            {tipoRolName ? <Text style={{ fontSize: 11, color: theme.textMuted, fontWeight: 'bold' }}>Rol: {tipoRolName}</Text> : null}
             
             {lastSavedTime ? <Text style={{ fontSize: 10, color: '#10b981', fontWeight: 'bold' }}>⚡ Guardado {lastSavedTime}</Text> : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: syncStatus === 'online' ? '#10b981' : syncStatus === 'syncing' ? '#3b82f6' : '#f59e0b', marginRight: 4 }} />
-              <Text style={{ fontSize: 10, color: isDarkMode ? '#aaa' : '#64748b' }}>
+              <Text style={{ fontSize: 10, color: theme.textMuted }}>
                 {syncStatus === 'online' ? 'En línea' : syncStatus === 'syncing' ? 'Sincronizando...' : 'Sin conexión (Guardando local)'}
               </Text>
             </View>
 
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
-            <TouchableOpacity onPress={toggleDarkMode}>
-              <Feather name={isDarkMode ? 'sun' : 'moon'} size={24} color={isDarkMode ? theme.background : theme.primary} />
-            </TouchableOpacity>
-            <View style={{ width: 10 }} />
-          </View>
+          <View style={{ width: 32 }} />
         </View>
 
         {!isExporting && (
@@ -1228,15 +1153,14 @@ export default function EditorOTPScreen() {
         )}
 
         {!isExporting && (
-          <View style={{ flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 6, backgroundColor: isDarkMode ? '#222' : theme.surface, borderBottomWidth: 1, borderBottomColor: isDarkMode ? '#333' : theme.border, alignItems: 'center' }}>
-            <View style={{ flex: 0.4 }}><Text style={[styles.th, {fontSize: 7.5}, isDarkMode && {color: '#aaa'}]}>NO.</Text></View>
-            <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, isDarkMode && {color: '#aaa'}]}>FREC</Text></View>
-            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, isDarkMode && {color: '#aaa'}]}>HORA</Text></View>
-            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: isDarkMode ? '#aaa' : theme.text}]}>ECO</Text></View>
-            {!isIndios && <View style={{ flex: 0.75, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, isDarkMode && {color: '#aaa'}]}>RUTA</Text></View>}
-            {(isIndios || isLagos) && <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, isDarkMode && {color: '#aaa'}]}>PAX</Text></View>}
-            <View style={{ flex: 0.5, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, isDarkMode && {color: '#aaa'}]}>OBS</Text></View>
-            {(!isReadOnly && isAllowedToEdit) && <View style={{ width: 58 }}><Text style={[styles.th, {fontSize: 7.5}, isDarkMode && {color: '#aaa'}]}>ACC</Text></View>}
+          <View style={{ flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 6, backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border, alignItems: 'center' }}>
+            <View style={{ flex: 0.4 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>NO.</Text></View>
+            <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>FREC</Text></View>
+            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>HORA</Text></View>
+            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.text}]}>ECO</Text></View>
+            {!isIndios && <View style={{ flex: 0.75, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>RUTA</Text></View>}
+            {(isIndios || isLagos) && <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>PAX</Text></View>}
+            <View style={{ flex: 0.5, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>OBS</Text></View>
           </View>
         )}
 
@@ -1264,7 +1188,7 @@ export default function EditorOTPScreen() {
                         </Text>
                       ) : null}
 
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f1f5f9' }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: 5, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f1f5f9' }}>
                         <Text style={{ color: '#94a3b8', fontSize: 14, fontWeight: 'bold' }}>
                           Sistema Saturno V | Tablerista: {(() => {
                             let name = creadorName.replace('[OTP] ', '').trim();
@@ -1272,7 +1196,14 @@ export default function EditorOTPScreen() {
                             return name;
                           })()}
                         </Text>
-                        <Text style={{ color: baseColor, fontSize: 14, fontWeight: 'bold' }}>Fecha: {new Date().toLocaleDateString()}</Text>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={{ color: '#000000', fontSize: 14, fontWeight: 'bold' }}>
+                            Fecha: {new Date().toLocaleDateString('es-MX')}
+                          </Text>
+                          <Text style={{ color: '#64748b', fontSize: 11, fontWeight: '600', marginTop: 1 }}>
+                            {['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][new Date().getDay()]}
+                          </Text>
+                        </View>
                       </View>
                     </View>
 
@@ -1294,7 +1225,7 @@ export default function EditorOTPScreen() {
                           <View key={row.id} style={[{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: baseColor, paddingVertical: 6, alignItems: 'center' }, row.es_manual && { borderWidth: 2, borderColor: '#ef4444', borderStyle: 'dashed', borderRadius: 4, marginVertical: 2 }, row.isGhost && { opacity: 0.35 }]}>
                             {renderTurnoIndicator(row, false, true)}
                             <Text style={{ flex: 0.5, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
-                            <Text style={{ flex: 0.8, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
+                            <Text style={{ flex: 0.8, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
                             <Text style={{ flex: 0.8, color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.eco || '-'}</Text>
                             {!isIndios && <Text style={{ flex: 0.8, color: row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082', fontSize: 11, textAlign: 'center', fontWeight: '900' }}>{row.ruta || '-'}</Text>}
                             {(isIndios || isLagos) && (
@@ -1353,7 +1284,7 @@ export default function EditorOTPScreen() {
                             <View key={row.id} style={[{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: baseColor, paddingVertical: 6, alignItems: 'center' }, row.es_manual && { borderWidth: 2, borderColor: '#ef4444', borderStyle: 'dashed', borderRadius: 4, marginVertical: 2 }, row.isGhost && { opacity: 0.35 }]}>
                               {renderTurnoIndicator(row, false, true)}
                               <Text style={{ flex: 0.6, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
-                              <Text style={{ flex: 1, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
+                              <Text style={{ flex: 1, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
                               <Text style={{ flex: 1, color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.eco || '-'}</Text>
                               {!isIndios && <Text style={{ flex: 0.8, color: row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082', fontSize: 11, textAlign: 'center', fontWeight: '900' }}>{row.ruta || '-'}</Text>}
                               {(isIndios || isLagos) && (
@@ -1417,7 +1348,7 @@ export default function EditorOTPScreen() {
             extraData={rows}
             keyExtractor={item => item.id}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[styles.content, { backgroundColor: isDarkMode ? '#1A1A1A' : theme.background }]}
+            contentContainerStyle={[styles.content, { backgroundColor: theme.background }]}
             onScrollBeginDrag={() => setExpandedRowId(null)}
             initialNumToRender={20}
             maxToRenderPerBatch={15}
@@ -1428,11 +1359,11 @@ export default function EditorOTPScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 4, marginLeft: 6 }}>
                   <TouchableOpacity activeOpacity={0.65} style={{ backgroundColor: '#10b981', justifyContent: 'center', alignItems: 'center', width: 62, height: '90%', borderRadius: 8, marginRight: 6 }} onPress={() => { swipeableRefs.current.get(row.id)?.close(); handleInsertRow(index); }}>
                     <Feather name="plus-circle" size={20} color="#fff" />
-                    <Text style={{ color: theme.headerText, fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Insertar</Text>
+                    <Text style={{ color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Insertar</Text>
                   </TouchableOpacity>
                   <TouchableOpacity activeOpacity={0.65} style={{ backgroundColor: '#ef4444', justifyContent: 'center', alignItems: 'center', width: 62, height: '90%', borderRadius: 8 }} onPress={() => handleRemoveRow(row.id)}>
                     <Feather name="trash-2" size={20} color="#fff" />
-                    <Text style={{ color: theme.headerText, fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Borrar</Text>
+                    <Text style={{ color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Borrar</Text>
                   </TouchableOpacity>
                 </View>
               );
@@ -1447,10 +1378,15 @@ export default function EditorOTPScreen() {
                   }
                 }}
                 renderRightActions={!isReadOnly ? renderRightActions : undefined} friction={1.5} rightThreshold={25} overshootRight={false}>
-              <View
+              <Pressable
+                onPress={() => {
+                  if (activeColor && !isReadOnly && isAllowedToEdit) {
+                    handleApplyColor(row.id);
+                  }
+                }}
                 style={[
-                  styles.tableRow, 
-                  isDarkMode && { backgroundColor: '#222', borderBottomColor: '#333' },
+                  styles.tableRow,
+                  { backgroundColor: theme.surface, borderBottomColor: theme.border },
                   row.highlightColor && { backgroundColor: `${row.highlightColor}40` },
                   searchEco.trim() !== '' && String(row.eco) !== searchEco.trim() && { opacity: 0.15 }
                 ]}
@@ -1471,14 +1407,13 @@ export default function EditorOTPScreen() {
                   <TouchableOpacity 
                     activeOpacity={0.65}
                     hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                    style={[styles.inputCell, isDarkMode && { backgroundColor: '#333', borderColor: '#444' }, { justifyContent: 'center', paddingVertical: 9 }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
+                    style={[styles.inputCell, { justifyContent: 'center', paddingVertical: 9 }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                     onPress={() => {
-                      if (activeColor) { handleApplyColor(row.id); return; }
                       handleOpenFrecSelector(row.id, row.frec);
                     }}
                     disabled={isReadOnly}
                   >
-                    <Text style={[{ color: '#0f172a', fontWeight: 'bold', textAlign: 'center', fontSize: 13 }, isDarkMode && { color: theme.text }]}>
+                    <Text style={{ color: theme.inputText, fontWeight: 'bold', textAlign: 'center', fontSize: 13 }}>
                       {row.frec || '---'}
                     </Text>
                   </TouchableOpacity>
@@ -1486,7 +1421,7 @@ export default function EditorOTPScreen() {
 
                 <View style={{ flex: 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
                   <ControlledCellInput
-                    style={[styles.inputCell, { flex: 1, color: '#0f172a', fontWeight: 'bold', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, isDarkMode && { backgroundColor: '#333', borderColor: '#444', color: theme.text }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
+                    style={[styles.inputCell, { flex: 1, color: theme.inputText, fontWeight: 'bold', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                     value={row.horario}
                     autoFormatTime={true}
                     onChangeText={(t: string) => handleUpdateField(row.id, 'horario', t)}
@@ -1497,24 +1432,18 @@ export default function EditorOTPScreen() {
                   />
                 </View>
                 
-                <View style={{ flex: 0.85, paddingHorizontal: 2 }}>
-                  <TouchableOpacity 
-                    activeOpacity={0.65}
-                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                    style={[styles.inputCell, { justifyContent: 'center', paddingVertical: 9 }, isDarkMode && { backgroundColor: '#333', borderColor: '#444' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
-                    onPress={() => {
-                      if (activeColor) { handleApplyColor(row.id); return; }
-                      if (isReadOnly || !isAllowedToEdit) return;
-                      setSelectedRowIdForEco(row.id);
-                      setEcoInputValue(String(row.eco || ''));
-                      setEcoModalVisible(true);
-                    }}
-                    disabled={isReadOnly}
-                  >
-                    <Text style={[{ color: '#0f172a', fontWeight: 'bold', textAlign: 'center', fontSize: 13 }, !row.eco && { color: isDarkMode ? "#666" : "#475569" }, isDarkMode && row.eco && { color: theme.text }]}>
-                      {row.eco ? String(row.eco) : '--'}
-                    </Text>
-                  </TouchableOpacity>
+                <View style={{ flex: 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
+                  <ControlledCellInput
+                    style={[styles.inputCell, { flex: 1, color: theme.inputText, fontWeight: 'bold', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
+                    value={row.eco ? String(row.eco) : ''}
+                    onChangeText={(t: string) => handleUpdateField(row.id, 'eco', t)}
+                    onFocus={() => toggleExpand(null)}
+                    editable={!isReadOnly && isAllowedToEdit}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    placeholder="--"
+                    placeholderTextColor={theme.placeholderText}
+                  />
                 </View>
 
                 {!isIndios && (
@@ -1526,18 +1455,16 @@ export default function EditorOTPScreen() {
                         styles.inputCell, 
                         { justifyContent: 'center', paddingVertical: 9 }, 
                         row.ruta === 'MEX' ? { borderColor: '#10b981' } : row.ruta === 'REY' ? { borderColor: '#ef4444' } : { borderColor: '#a855f7' },
-                        isDarkMode && { backgroundColor: '#333', borderColor: '#444' },
                         isReadOnly && { opacity: 0.8, borderColor: 'transparent' }
                       ]}
                       onPress={() => {
-                        if (activeColor) { handleApplyColor(row.id); return; }
                         handleToggleRuta(row.id);
                       }}
                       disabled={isReadOnly}
                     >
                       <Text style={[
                         { fontWeight: 'bold', textAlign: 'center', fontSize: 13 },
-                        row.ruta === 'MEX' ? { color: '#10b981' } : row.ruta === 'REY' ? { color: '#ef4444' } : { color: isDarkMode ? '#aaa' : '#475569' }
+                        row.ruta === 'MEX' ? { color: '#10b981' } : row.ruta === 'REY' ? { color: '#ef4444' } : { color: theme.textMuted }
                       ]}>
                         {row.ruta || '---'}
                       </Text>
@@ -1557,8 +1484,7 @@ export default function EditorOTPScreen() {
                           style={[
                             styles.inputCell, 
                             { paddingVertical: 9, fontSize: 13 },
-                            hasWrittenPax ? { color: '#0f172a', fontWeight: 'bold' } : { color: '#94a3b8', fontStyle: 'italic', opacity: unitCap > 0 ? 0.9 : 1 },
-                            isDarkMode && { backgroundColor: '#333', borderColor: '#444', color: hasWrittenPax ? theme.text : '#888' },
+                            hasWrittenPax ? { color: theme.inputText, fontWeight: 'bold' } : { color: theme.placeholderText, fontStyle: 'italic', opacity: unitCap > 0 ? 0.9 : 1 },
                             isReadOnly && { opacity: 0.8, borderColor: 'transparent' }
                           ]}
                           value={hasWrittenPax ? String(row.pax) : ''}
@@ -1568,7 +1494,7 @@ export default function EditorOTPScreen() {
                           keyboardType="number-pad"
                           maxLength={4}
                           placeholder={unitCap > 0 ? `${unitCap}` : '--'}
-                          placeholderTextColor={unitCap > 0 ? (isDarkMode ? "#888" : "#94a3b8") : (isDarkMode ? "#666" : "#475569")}
+                          placeholderTextColor={theme.placeholderText}
                         />
                       );
                     })()}
@@ -1581,35 +1507,13 @@ export default function EditorOTPScreen() {
                     hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                     style={{ padding: 7, backgroundColor: row.observaciones ? '#eab30820' : 'transparent', borderRadius: 8 }}
                     onPress={() => {
-                      if (activeColor) { handleApplyColor(row.id); return; }
                       handleOpenObsModal(row.id, row.observaciones);
                     }}
                   >
-                    <Feather name="message-square" size={18} color={row.observaciones ? '#eab308' : '#64748b'} />
+                    <Feather name="message-square" size={18} color={row.observaciones ? '#eab308' : theme.textMuted} />
                   </TouchableOpacity>
                 </View>
-
-                {(!isReadOnly && isAllowedToEdit) && (
-                  <View style={{ width: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                    <TouchableOpacity
-                      activeOpacity={0.65}
-                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 2 }}
-                      style={{ width: 26, height: 30, borderRadius: 7, backgroundColor: '#10b98120', borderWidth: 1, borderColor: '#10b98160', alignItems: 'center', justifyContent: 'center' }}
-                      onPress={() => handleInsertRow(index)}
-                    >
-                      <Feather name="plus" size={14} color="#10b981" />
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      activeOpacity={0.65}
-                      hitSlop={{ top: 8, bottom: 8, left: 2, right: 4 }}
-                      style={{ width: 26, height: 30, borderRadius: 7, backgroundColor: '#ef444420', borderWidth: 1, borderColor: '#ef444460', alignItems: 'center', justifyContent: 'center' }}
-                      onPress={() => handleRemoveRow(row.id)}
-                    >
-                      <Feather name="trash-2" size={14} color="#ef4444" />
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
+              </Pressable>
               </Swipeable>
               );
             }}
@@ -1633,12 +1537,12 @@ export default function EditorOTPScreen() {
 
 
         {!isReadOnly && !isExporting && (
-          <View style={[styles.marcatextosContainer, isDarkMode && { backgroundColor: 'rgba(30, 30, 30, 0.95)', borderColor: '#444' }]}>
+          <View style={[styles.marcatextosContainer, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <TouchableOpacity 
-              style={[styles.colorCircle, { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#64748b', marginRight: 10 }, activeColor === null && styles.colorCircleActive]} 
+              style={[styles.colorCircle, { backgroundColor: 'transparent', borderWidth: 1, borderColor: theme.textMuted, marginRight: 10 }, activeColor === null && styles.colorCircleActive]} 
               onPress={() => setActiveColor(null)}
             >
-              <Feather name="slash" size={16} color="#64748b" />
+              <Feather name="slash" size={16} color={theme.textMuted} />
             </TouchableOpacity>
             {COLORS.map(c => (
               <TouchableOpacity 
@@ -1650,7 +1554,7 @@ export default function EditorOTPScreen() {
           </View>
         )}
 
-        <View style={[styles.footer, isDarkMode && { backgroundColor: '#1A1A1A', borderTopColor: '#333' }]}>
+        <View style={[styles.footer, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
           <TouchableOpacity style={styles.btnShare} onPress={exportToWhatsApp}>
             <Feather name="share-2" size={20} color="#fff" />
             <Text style={styles.btnGuardarText}>Compartir</Text>
@@ -1673,21 +1577,21 @@ export default function EditorOTPScreen() {
         {/* Modal Observaciones */}
         <Modal visible={obsModalVisible} animationType="none" transparent={true} onRequestClose={() => setObsModalVisible(false)}>
           <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}>
-            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30 }, isDarkMode && { backgroundColor: '#222' }]}>
-              <View style={[styles.modalHeader, isDarkMode && { borderBottomColor: '#333' }]}>
-                <Text style={[styles.modalTitle, isDarkMode && { color: theme.text }]}>Observaciones</Text>
+            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30, backgroundColor: theme.surface }]}>
+              <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>Observaciones</Text>
                 <TouchableOpacity onPress={() => setObsModalVisible(false)}>
-                  <Feather name="x" size={24} color="#94a3b8" />
+                  <Feather name="x" size={24} color={theme.textMuted} />
                 </TouchableOpacity>
               </View>
               
               <TextInput 
                 autoFocus={true}
-                style={[{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: theme.text, padding: 18, fontSize: 16, marginBottom: 25, textAlignVertical: 'top' }, isDarkMode && { backgroundColor: '#333', borderColor: '#444', color: '#FFF' }]}
+                style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 18, fontSize: 16, marginBottom: 25, textAlignVertical: 'top' }}
                 value={obsInputValue}
                 onChangeText={setObsInputValue}
                 placeholder="Ej. Salió a ruta 3 min tarde..."
-                placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+                placeholderTextColor={theme.placeholderText}
                 multiline={true}
                 numberOfLines={4}
               />
@@ -1702,20 +1606,20 @@ export default function EditorOTPScreen() {
         {/* Modal ECO */}
         <Modal visible={ecoModalVisible} animationType="none" transparent={true} onRequestClose={() => setEcoModalVisible(false)}>
           <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}>
-            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30 }, isDarkMode && { backgroundColor: '#222' }]}>
-              <View style={[styles.modalHeader, isDarkMode && { borderBottomColor: '#333' }]}>
-                <Text style={[styles.modalTitle, isDarkMode && { color: theme.text }]}>Unidad (ECO)</Text>
+            <View style={[styles.modalContent, { height: 'auto', paddingBottom: 30, backgroundColor: theme.surface }]}>
+              <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>Unidad (ECO)</Text>
                 <TouchableOpacity onPress={() => setEcoModalVisible(false)}>
-                  <Feather name="x" size={24} color="#94a3b8" />
+                  <Feather name="x" size={24} color={theme.textMuted} />
                 </TouchableOpacity>
               </View>
               
               <TextInput 
-                style={[{ backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, borderRadius: 12, color: theme.text, padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }, isDarkMode && { backgroundColor: '#333', borderColor: '#444', color: '#FFF' }]}
+                style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 12, color: theme.inputText, padding: 18, fontSize: 24, fontWeight: 'bold', marginBottom: 25, textAlign: 'center' }}
                 value={ecoInputValue}
                 onChangeText={setEcoInputValue}
                 placeholder="Ej. 1320"
-                placeholderTextColor={isDarkMode ? '#888' : '#94a3b8'}
+                placeholderTextColor={theme.placeholderText}
                 keyboardType="number-pad"
                 maxLength={4}
                 autoFocus={true}
@@ -1754,14 +1658,14 @@ function getStyles(theme: any) { return StyleSheet.create({
   tableRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: theme.border, borderRadius: 8, marginBottom: 8, backgroundColor: theme.background },
   td: { color: theme.text, fontSize: 12, textAlign: 'center' },
   inputCell: {
-    backgroundColor: (false) ? '#2e2e2e' : (false ? '#F0F9FF' : '#EAE5CE'),
+    backgroundColor: theme.isDark ? theme.inputBg : '#EAE5CE',
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: theme.border,
+    borderColor: theme.inputBorder,
     paddingVertical: 8,
     paddingHorizontal: 4,
     fontSize: 14,
-    color: '#0f172a',
+    color: theme.inputText,
     textAlign: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
@@ -1775,11 +1679,11 @@ function getStyles(theme: any) { return StyleSheet.create({
   btnShare: { flex: 1, backgroundColor: theme.primary, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 6, gap: 4 },
   btnGuardar: { flex: 1, backgroundColor: theme.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, borderRadius: 6, gap: 4 },
   btnGuardarText: { color: theme.headerText, fontSize: 9.5, fontWeight: 'bold' },
-  marcatextosContainer: { position: 'absolute', bottom: 100, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12, backgroundColor: 'rgba(255, 255, 255, 0.95)', gap: 15, borderRadius: 30, zIndex: 100, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.1, shadowRadius: 5, elevation: 8, borderWidth: 1, borderColor: theme.border },
-  colorCircle: { width: 24, height: 24, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  marcatextosContainer: { position: 'absolute', bottom: 100, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12, backgroundColor: theme.surface, gap: 15, borderRadius: 30, zIndex: 100, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 8, borderWidth: 1, borderColor: theme.border },
+  colorCircle: { width: 26, height: 26, borderRadius: 13, justifyContent: 'center', alignItems: 'center' },
   colorCircleActive: {
     borderWidth: 3,
-    borderColor: '#0f172a',
+    borderColor: theme.isDark ? '#FFFFFF' : '#0f172a',
     transform: [{ scale: 1.2 }]
   },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },

@@ -31,28 +31,78 @@ const getLocalDateISO = (d: Date = new Date()) => {
   return `${year}-${month}-${day}`;
 };
 
-const FrecModal = ({ visible, onClose, initialFrec, onSave, isDarkMode }: any) => {
+const FrecModal = ({ visible, onClose, initialFrec, onSave }: any) => {
   const { theme } = useTheme();
-  const styles = getStyles(theme);
   const [frec, setFrec] = useState(initialFrec);
   return (
     <Modal visible={visible} transparent animationType="fade">
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 }}>
-        <View style={{ backgroundColor: 'white', padding: 20, borderRadius: 10 }}>
-          <Text style={{ fontSize: 18, marginBottom: 10 }}>Editar Frecuencia (minutos)</Text>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 20 }}>
+        <View style={{ backgroundColor: theme.surface, padding: 20, borderRadius: 14, borderWidth: 1, borderColor: theme.border }}>
+          <Text style={{ fontSize: 18, fontWeight: 'bold', color: theme.text, marginBottom: 12 }}>Editar Frecuencia (minutos)</Text>
           <TextInput 
-            style={{ borderWidth: 1, borderColor: '#ccc', padding: 10, borderRadius: 5, marginBottom: 20 }}
+            style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, color: theme.inputText, padding: 12, borderRadius: 10, marginBottom: 20, fontSize: 18, textAlign: 'center', fontWeight: 'bold' }}
             keyboardType="numeric"
+            placeholderTextColor={theme.placeholderText}
             value={frec}
             onChangeText={setFrec}
           />
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-            <TouchableOpacity onPress={onClose} style={{ marginRight: 20 }}><Text>Cancelar</Text></TouchableOpacity>
-            <TouchableOpacity onPress={() => onSave(frec)}><Text style={{ fontWeight: 'bold' }}>Guardar</Text></TouchableOpacity>
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 18 }}>
+            <TouchableOpacity onPress={onClose}><Text style={{ color: theme.textMuted, fontWeight: 'bold' }}>Cancelar</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => onSave(frec)}><Text style={{ fontWeight: 'bold', color: theme.primary }}>Guardar</Text></TouchableOpacity>
           </View>
         </View>
       </View>
     </Modal>
+  );
+};
+
+const ControlledCellInput = ({ value, onChangeText, onFocus, onBlur, autoFormatTime, ...props }: any) => {
+  const [localVal, setLocalVal] = React.useState(value ?? '');
+  const isFocusedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!isFocusedRef.current) {
+      setLocalVal(value ?? '');
+    }
+  }, [value]);
+
+  return (
+    <TextInput
+      {...props}
+      value={localVal}
+      selectTextOnFocus={false}
+      onChangeText={(t) => {
+        let nextVal = t;
+        if (autoFormatTime) {
+          const digits = t.replace(/[^0-9]/g, '');
+          if (!t.includes(':') && digits.length === 4) {
+            nextVal = `${digits.substring(0, 2)}:${digits.substring(2, 4)}`;
+          }
+        }
+        setLocalVal(nextVal);
+        onChangeText(nextVal);
+      }}
+      onBlur={(e) => {
+        isFocusedRef.current = false;
+        if (autoFormatTime && localVal && !String(localVal).includes(':')) {
+          const digits = String(localVal).replace(/[^0-9]/g, '');
+          if (digits.length === 3) {
+            const formatted = `0${digits.substring(0, 1)}:${digits.substring(1, 3)}`;
+            setLocalVal(formatted);
+            onChangeText(formatted);
+          } else if (digits.length === 4) {
+            const formatted = `${digits.substring(0, 2)}:${digits.substring(2, 4)}`;
+            setLocalVal(formatted);
+            onChangeText(formatted);
+          }
+        }
+        if (onBlur) onBlur(e);
+      }}
+      onFocus={(e) => {
+        isFocusedRef.current = true;
+        if (onFocus) onFocus(e);
+      }}
+    />
   );
 };
 
@@ -76,7 +126,7 @@ export default function EditorRolScreen() {
   const [selectedRowIdForEco, setSelectedRowIdForEco] = useState<string | null>(null);
   const [searchEco, setSearchEco] = useState('');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-  const [isDarkMode, setIsDarkMode] = useState(false);
+  const isDarkMode = theme.isDark;
   const [lastSavedTime, setLastSavedTime] = useState<string>('');
   const [activeRolId, setActiveRolId] = useState<string | null>((rId as string) || null);
 
@@ -128,9 +178,9 @@ export default function EditorRolScreen() {
     setExpandedRowId(expandedRowId === id ? null : id);
   };
 
-  // Marcatextos
+  // Marcatextos (solo 3 colores: Azul, Amarillo, Rojo)
   const [activeColor, setActiveColor] = useState<string | null>(null);
-  const COLORS = ['#FF1493', '#00FFFF', '#39FF14', '#FFFF00', '#FF8C00', '#8A2BE2', '#FF4500'];
+  const COLORS = ['#3B82F6', '#FACC15', '#EF4444'];
 
   // Exportación
   const [isExporting, setIsExporting] = useState(false);
@@ -259,7 +309,8 @@ export default function EditorRolScreen() {
 
   const handleUpdateECO = (id: string, text: string) => {
     if (isReadOnly) return;
-    setRows(prev => prev.map(r => r.id === id ? { ...r, eco: text } : r));
+    const clean = text.replace(/[^0-9]/g, '');
+    setRows(prev => prev.map(r => r.id === id ? { ...r, eco: clean } : r));
   };
 
   const handleUpdateField = (id: string, field: 'frec' | 'horario', text: string) => {
@@ -490,38 +541,34 @@ export default function EditorRolScreen() {
       style={{ flex: 1 }} 
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <SafeAreaView style={[styles.container, isDarkMode && { backgroundColor: "#1A1A1A" }]}>
-        <View style={styles.header}>
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+        <View style={[styles.header, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
           <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-            <Feather name="arrow-left" size={24} color="#006847" />
+            <Feather name="arrow-left" size={24} color={theme.primary} />
           </TouchableOpacity>
           <View style={{ alignItems: 'center' }}>
-            <Text style={[styles.title, isDarkMode && { color: "#F5F5DC" }]}>ROL - {plantillaName}</Text>
+            <Text style={[styles.title, { color: theme.text }]}>ROL - {plantillaName}</Text>
             {lastSavedTime ? <Text style={{ fontSize: 10, color: '#10b981', fontWeight: 'bold' }}>⚡ Guardado {lastSavedTime}</Text> : null}
-            <View style={{ backgroundColor: '#006847', paddingHorizontal: 12, paddingVertical: 2, borderRadius: 12, marginTop: 4 }}>
-              <Text style={{ color: '#FFF', fontSize: 10, fontWeight: 'bold' }}>Salidas Proyectadas: {rows.length}</Text>
+            <View style={{ backgroundColor: theme.primary, paddingHorizontal: 12, paddingVertical: 2, borderRadius: 12, marginTop: 4 }}>
+              <Text style={{ color: theme.headerText, fontSize: 10, fontWeight: 'bold' }}>Salidas Proyectadas: {rows.length}</Text>
             </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
             {!isReadOnly && (
               <TouchableOpacity onPress={() => { fetchPastRoles(); setCloneModalVisible(true); }}>
-                <Feather name="copy" size={24} color={isDarkMode ? '#F5F5DC' : theme.primary} />
+                <Feather name="copy" size={24} color={theme.primary} />
               </TouchableOpacity>
             )}
-            <TouchableOpacity onPress={() => setIsDarkMode(!isDarkMode)}>
-              <Feather name={isDarkMode ? 'sun' : 'moon'} size={24} color={isDarkMode ? theme.background : theme.primary} />
-            </TouchableOpacity>
-            <View style={{ width: 10 }} />
           </View>
         </View>
 
         {!isExporting && (
-          <View style={[styles.tableHeader, isDarkMode && { backgroundColor: '#333' }]}>
-            <Text style={[styles.th, { flex: 0.4 }, isDarkMode && { color: theme.text }]}>NO.</Text>
-            <Text style={[styles.th, { flex: 0.9 }, isDarkMode && { color: theme.text }]}>FREC.</Text>
-            <Text style={[styles.th, { flex: 1.4 }, isDarkMode && { color: theme.text }]}>HORARIO</Text>
-            <Text style={[styles.th, { flex: 1.1, color: theme.text }, isDarkMode && { color: theme.text }]}>ECO</Text>
-            {!isReadOnly && <Text style={[styles.th, { width: 58 }, isDarkMode && { color: theme.text }]}>ACC</Text>}
+          <View style={[styles.tableHeader, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
+            <Text style={[styles.th, { flex: 0.4, color: theme.textMuted }]}>NO.</Text>
+            <Text style={[styles.th, { flex: 0.9, color: theme.textMuted }]}>FREC.</Text>
+            <Text style={[styles.th, { flex: 1.4, color: theme.textMuted }]}>HORARIO</Text>
+            <Text style={[styles.th, { flex: 1.1, color: theme.text }]}>ECO</Text>
+            {!isReadOnly && <Text style={[styles.th, { width: 58, color: theme.textMuted }]}>ACC</Text>}
           </View>
         )}
         {isExporting ? (
@@ -597,7 +644,7 @@ export default function EditorRolScreen() {
             extraData={rows}
             keyExtractor={item => item.id}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={[styles.content, { backgroundColor: isDarkMode ? '#1A1A1A' : theme.background }]}
+            contentContainerStyle={[styles.content, { backgroundColor: theme.background }]}
             onScrollBeginDrag={() => setExpandedRowId(null)}
             initialNumToRender={20}
             removeClippedSubviews={Platform.OS !== 'web'}
@@ -606,11 +653,11 @@ export default function EditorRolScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 4, marginLeft: 6 }}>
                   <TouchableOpacity activeOpacity={0.65} style={{ backgroundColor: '#10b981', justifyContent: 'center', alignItems: 'center', width: 62, height: '90%', borderRadius: 8, marginRight: 6 }} onPress={() => { swipeableRefs.current.get(row.id)?.close(); handleInsertRow(index); }}>
                     <Feather name="plus-circle" size={20} color="#fff" />
-                    <Text style={{ color: theme.headerText, fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Insertar</Text>
+                    <Text style={{ color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Insertar</Text>
                   </TouchableOpacity>
                   <TouchableOpacity activeOpacity={0.65} style={{ backgroundColor: '#ef4444', justifyContent: 'center', alignItems: 'center', width: 62, height: '90%', borderRadius: 8 }} onPress={() => handleRemoveRow(row.id)}>
                     <Feather name="trash-2" size={20} color="#fff" />
-                    <Text style={{ color: theme.headerText, fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Borrar</Text>
+                    <Text style={{ color: '#fff', fontSize: 10, fontWeight: 'bold', marginTop: 2 }}>Borrar</Text>
                   </TouchableOpacity>
                 </View>
               );
@@ -643,10 +690,15 @@ export default function EditorRolScreen() {
                     }
                   }}
                   renderRightActions={!isReadOnly ? renderRightActions : undefined} friction={1.5} rightThreshold={25} overshootRight={false}>
-                  <View
+                  <Pressable
+                    onPress={() => {
+                      if (activeColor && !isReadOnly) {
+                        handleApplyColor(row.id);
+                      }
+                    }}
                     style={[
-                      styles.tableRow, 
-                      isDarkMode && { backgroundColor: '#222', borderBottomColor: '#333' },
+                      styles.tableRow,
+                      { backgroundColor: theme.surface, borderBottomColor: theme.border },
                       row.highlightColor && { backgroundColor: `${row.highlightColor}40` }
                     ]}
                   >
@@ -658,15 +710,14 @@ export default function EditorRolScreen() {
                       }}
                       style={{ flex: 0.4, alignItems: 'center', justifyContent: 'center' }}
                     >
-                      <Text style={[styles.td, { fontWeight: 'bold' }, isDarkMode && { color: theme.text }]}>{row.no}</Text>
+                      <Text style={[styles.td, { fontWeight: 'bold', color: theme.text }]}>{row.no}</Text>
                     </TouchableOpacity>
                     
                     <View style={{ flex: 0.9, paddingHorizontal: 2 }}>
-                      <TextInput 
-                        selectTextOnFocus={true}
-                        style={[styles.inputCell, isDarkMode && { backgroundColor: '#333', borderColor: '#444', color: theme.text }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
+                      <ControlledCellInput 
+                        style={[styles.inputCell, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                         value={row.frec}
-                        onChangeText={(t) => handleUpdateField(row.id, 'frec', t)}
+                        onChangeText={(t: string) => handleUpdateField(row.id, 'frec', t)}
                         onFocus={() => toggleExpand(null)}
                         editable={!isReadOnly}
                         keyboardType="number-pad"
@@ -675,11 +726,11 @@ export default function EditorRolScreen() {
                     </View>
 
                     <View style={{ flex: 1.4, paddingHorizontal: 1, justifyContent: 'center' }}>
-                      <TextInput 
-                        selectTextOnFocus={true}
-                        style={[styles.inputCell, { flex: 1, paddingHorizontal: 2, textAlign: 'center' }, isDarkMode && { backgroundColor: '#333', borderColor: '#444', color: theme.text }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }, isChoque && { borderColor: '#ef4444', borderWidth: 2, color: '#ef4444', fontWeight: 'bold' }, isHueco && { borderColor: '#f59e0b', borderWidth: 2, color: '#f59e0b', fontWeight: 'bold' }]}
+                      <ControlledCellInput 
+                        style={[styles.inputCell, { flex: 1, paddingHorizontal: 2, textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }, isChoque && { borderColor: '#ef4444', borderWidth: 2, color: '#ef4444', fontWeight: 'bold' }, isHueco && { borderColor: '#f59e0b', borderWidth: 2, color: '#f59e0b', fontWeight: 'bold' }]}
                         value={row.horario}
-                        onChangeText={(t) => handleUpdateField(row.id, 'horario', t)}
+                        autoFormatTime={true}
+                        onChangeText={(t: string) => handleUpdateField(row.id, 'horario', t)}
                         onFocus={() => toggleExpand(null)}
                         editable={!isReadOnly}
                         keyboardType="number-pad"
@@ -688,20 +739,17 @@ export default function EditorRolScreen() {
                     </View>
                     
                     <View style={{ flex: 1.1, paddingHorizontal: 2 }}>
-                      <TouchableOpacity 
-                        activeOpacity={0.65}
-                        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                        style={[styles.inputCell, { borderColor: '#94a3b8', justifyContent: 'center' }, isDarkMode && { backgroundColor: '#333', borderColor: '#444' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
-                        onPress={() => {
-                          if (activeColor) { handleApplyColor(row.id); return; }
-                          handleOpenEcoSelector(row.id);
-                        }}
-                        disabled={isReadOnly}
-                      >
-                        <Text style={[{ color: '#0f172a', fontWeight: 'bold', textAlign: 'center' }, isDarkMode && { color: theme.text }]}>
-                          {row.eco || '---'}
-                        </Text>
-                      </TouchableOpacity>
+                      <ControlledCellInput
+                        style={[styles.inputCell, { fontWeight: 'bold', textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
+                        value={row.eco ? String(row.eco) : ''}
+                        onChangeText={(t: string) => handleUpdateECO(row.id, t)}
+                        onFocus={() => toggleExpand(null)}
+                        editable={!isReadOnly}
+                        keyboardType="number-pad"
+                        maxLength={4}
+                        placeholder="---"
+                        placeholderTextColor={theme.placeholderText}
+                      />
                     </View>
 
                     {!isReadOnly && (
@@ -724,7 +772,7 @@ export default function EditorRolScreen() {
                         </TouchableOpacity>
                       </View>
                     )}
-                  </View>
+                  </Pressable>
                 </Swipeable>
               );
             }}
@@ -792,9 +840,9 @@ export default function EditorRolScreen() {
               return (
                 <>
                   <TextInput
-                    style={{ backgroundColor: '#0f172a', color: '#f8fafc', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#334155', marginBottom: 10, fontSize: 16 }}
+                    style={{ backgroundColor: theme.inputBg, color: theme.inputText, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.inputBorder, marginBottom: 10, fontSize: 16 }}
                     placeholder="Buscar económico..."
-                    placeholderTextColor="#64748b"
+                    placeholderTextColor={theme.placeholderText}
                     keyboardType="number-pad"
                     value={searchEco}
                     onChangeText={setSearchEco}
@@ -846,30 +894,30 @@ export default function EditorRolScreen() {
         {/* Novedades RD: Modal Clonar */}
         <Modal visible={cloneModalVisible} transparent animationType="slide">
           <View style={styles.modalOverlay}>
-            <View style={[styles.modalContent, isDarkMode && { backgroundColor: '#222' }]}>
+            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
               <View style={styles.modalHeader}>
-                <Text style={[styles.modalTitle, isDarkMode && { color: theme.text }]}>Clonar Plantilla Diaria</Text>
-                <TouchableOpacity onPress={() => setCloneModalVisible(false)}><Feather name="x" size={24} color="#94a3b8" /></TouchableOpacity>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>Clonar Plantilla Diaria</Text>
+                <TouchableOpacity onPress={() => setCloneModalVisible(false)}><Feather name="x" size={24} color={theme.textMuted} /></TouchableOpacity>
               </View>
               <Text style={{ color: theme.textMuted, marginBottom: 15, fontSize: 14 }}>
                 Selecciona un rol anterior. Se copiarán los horarios y frecuencias, pero los ECOs quedarán vacíos.
               </Text>
               {loadingRoles ? (
-                <ActivityIndicator size="large" color="#006847" />
+                <ActivityIndicator size="large" color={theme.primary} />
               ) : (
                 <FlatList
                   data={pastRoles}
                   keyExtractor={item => item.id.toString()}
                   renderItem={({ item }) => (
                     <TouchableOpacity 
-                      style={{ padding: 15, borderBottomWidth: 1, borderBottomColor: isDarkMode ? '#444' : '#e2e8f0', flexDirection: 'row', justifyContent: 'space-between' }}
+                      style={{ padding: 15, borderBottomWidth: 1, borderBottomColor: theme.border, flexDirection: 'row', justifyContent: 'space-between' }}
                       onPress={() => handleCloneRole(item.id)}
                     >
-                      <Text style={{ fontWeight: 'bold', color: isDarkMode ? '#FFF' : '#0f172a' }}>{item.fecha}</Text>
+                      <Text style={{ fontWeight: 'bold', color: theme.text }}>{item.fecha}</Text>
                       <Text style={{ color: theme.primary }}>{item.base_operativa}</Text>
                     </TouchableOpacity>
                   )}
-                  ListEmptyComponent={<Text style={{ color: '#94a3b8', textAlign: 'center', padding: 20 }}>No hay roles anteriores</Text>}
+                  ListEmptyComponent={<Text style={{ color: theme.textMuted, textAlign: 'center', padding: 20 }}>No hay roles anteriores</Text>}
                 />
               )}
             </View>
@@ -920,14 +968,14 @@ function getStyles(theme: any) { return StyleSheet.create({
   td: { color: theme.text, fontSize: 14, textAlign: 'center' },
   
   inputCell: {
-    backgroundColor: '#EAE5CE', // Burbujas en contraste con Hueso
+    backgroundColor: theme.isDark ? theme.inputBg : '#EAE5CE',
     borderRadius: 20,
     borderWidth: 1.2,
-    borderColor: '#C8C0AD',
+    borderColor: theme.isDark ? theme.inputBorder : '#C8C0AD',
     paddingVertical: 8,
     paddingHorizontal: 8,
     fontSize: 14,
-    color: '#0f172a',
+    color: theme.inputText,
     textAlign: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -971,14 +1019,14 @@ function getStyles(theme: any) { return StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingVertical: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    backgroundColor: theme.surface,
     gap: 15,
     borderRadius: 30,
     zIndex: 100,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 5,
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
     elevation: 8,
     borderWidth: 1,
     borderColor: theme.border
@@ -990,7 +1038,7 @@ function getStyles(theme: any) { return StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center'
   },
-  colorCircleActive: { borderWidth: 3, borderColor: '#0f172a', transform: [{ scale: 1.2 }] },
+  colorCircleActive: { borderWidth: 3, borderColor: theme.isDark ? '#FFFFFF' : '#0f172a', transform: [{ scale: 1.2 }] },
 
   // Modal Selector
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },

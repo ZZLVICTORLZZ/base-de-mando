@@ -249,7 +249,7 @@ export default function EditorIncidenciasScreen() {
         <View style={{ flex: 1 }}>
           <View style={styles.header}>
             <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-              <Feather name="arrow-left" size={24} color="#000000" />
+              <Feather name="arrow-left" size={24} color={theme.text} />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>Hoja de Incidencias</Text>
@@ -306,14 +306,14 @@ export default function EditorIncidenciasScreen() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{editingId ? 'Editar Reporte' : 'Agregar Reporte'}</Text>
               <TouchableOpacity onPress={() => { setModalVisible(false); setEditingId(null); setEco(''); setTipo(''); setDescripcion(''); }}>
-                <Feather name="x" size={24} color="#000000" />
+                <Feather name="x" size={24} color={theme.text} />
               </TouchableOpacity>
             </View>
 
             <Text style={styles.label}>Número Económico</Text>
             <TouchableOpacity style={styles.selector} onPress={() => setEcoModalVisible(true)}>
-              <Text style={{ color: eco ? theme.text : theme.textMuted }}>{eco || 'Seleccionar ECO'}</Text>
-              <Feather name="chevron-down" size={20} color="#000000" />
+              <Text style={{ color: eco ? theme.inputText : theme.placeholderText }}>{eco || 'Seleccionar ECO'}</Text>
+              <Feather name="chevron-down" size={20} color={theme.textMuted} />
             </TouchableOpacity>
             
             <TouchableOpacity 
@@ -340,14 +340,14 @@ export default function EditorIncidenciasScreen() {
             <TextInput
               style={styles.textArea}
               placeholder="Detalles de la incidencia..."
-              placeholderTextColor="#64748b"
+              placeholderTextColor={theme.placeholderText}
               multiline
               value={descripcion}
               onChangeText={setDescripcion}
             />
 
             <TouchableOpacity style={styles.saveBtn} onPress={handleSaveReporte} disabled={saving}>
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveBtnText}>{editingId ? 'Actualizar Reporte' : 'Guardar Reporte'}</Text>}
+              {saving ? <ActivityIndicator color={theme.headerText} /> : <Text style={styles.saveBtnText}>{editingId ? 'Actualizar Reporte' : 'Guardar Reporte'}</Text>}
             </TouchableOpacity>
           </View>
         </View>
@@ -359,13 +359,13 @@ export default function EditorIncidenciasScreen() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Seleccionar Unidad (ECO)</Text>
               <TouchableOpacity onPress={() => setEcoModalVisible(false)}>
-                <Feather name="x" size={24} color="#000000" />
+                <Feather name="x" size={24} color={theme.text} />
               </TouchableOpacity>
             </View>
             <TextInput
               style={styles.searchInput}
               placeholder="Buscar económico..."
-              placeholderTextColor="#4A4A4A"
+              placeholderTextColor={theme.placeholderText}
               keyboardType="number-pad"
               value={searchEco}
               onChangeText={setSearchEco}
@@ -465,7 +465,7 @@ function getStyles(theme: any) { return StyleSheet.create({
     justifyContent: 'flex-end'
   },
   modalContent: {
-    backgroundColor: theme.background,
+    backgroundColor: theme.surface,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     padding: 20
@@ -481,11 +481,11 @@ function getStyles(theme: any) { return StyleSheet.create({
   selector: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: theme.background,
+    backgroundColor: theme.inputBg,
     padding: 15,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: theme.border
+    borderColor: theme.inputBorder
   },
   typesGrid: {
     flexDirection: 'row',
@@ -493,12 +493,12 @@ function getStyles(theme: any) { return StyleSheet.create({
     gap: 8
   },
   typeBtn: {
-    backgroundColor: theme.background,
+    backgroundColor: theme.inputBg,
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: theme.border
+    borderColor: theme.inputBorder
   },
   typeBtnActive: {
     backgroundColor: theme.primary,
@@ -507,12 +507,12 @@ function getStyles(theme: any) { return StyleSheet.create({
   typeBtnText: { color: theme.textMuted, fontSize: 13 },
   typeBtnTextActive: { color: theme.headerText, fontWeight: 'bold' },
   textArea: {
-    backgroundColor: theme.background,
+    backgroundColor: theme.inputBg,
     borderWidth: 1,
-    borderColor: theme.border,
+    borderColor: theme.inputBorder,
     borderRadius: 8,
     padding: 15,
-    color: theme.text,
+    color: theme.inputText,
     height: 100,
     textAlignVertical: 'top'
   },
@@ -525,12 +525,12 @@ function getStyles(theme: any) { return StyleSheet.create({
   },
   saveBtnText: { color: theme.headerText, fontWeight: 'bold', fontSize: 16 },
   searchInput: {
-    backgroundColor: theme.background,
+    backgroundColor: theme.inputBg,
     borderWidth: 1,
-    borderColor: theme.border,
+    borderColor: theme.inputBorder,
     borderRadius: 8,
     padding: 15,
-    color: theme.text,
+    color: theme.inputText,
     fontSize: 16
   },
   ecoItem: {

@@ -89,7 +89,7 @@ export default function NuevaIncidenciaScreen() {
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-            <Feather name="arrow-left" size={24} color="#000000" />
+            <Feather name="arrow-left" size={24} color={theme.text} />
           </TouchableOpacity>
           <Text style={styles.title}>Reportar Incidencia</Text>
           <View style={{ width: 32 }} />
@@ -98,8 +98,8 @@ export default function NuevaIncidenciaScreen() {
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.label}>Número Económico (ECO)</Text>
           <TouchableOpacity style={styles.selectBtn} onPress={() => setEcoModalVisible(true)}>
-            <Text style={[styles.selectBtnText, !eco && { color: '#64748b' }]}>{eco || 'Seleccionar ECO'}</Text>
-            <Feather name="chevron-down" size={20} color="#94a3b8" />
+            <Text style={[styles.selectBtnText, !eco && { color: theme.placeholderText }]}>{eco || 'Seleccionar ECO'}</Text>
+            <Feather name="chevron-down" size={20} color={theme.textMuted} />
           </TouchableOpacity>
           <TouchableOpacity style={{ marginTop: 8, padding: 10, backgroundColor: 'rgba(59, 130, 246, 0.1)', borderRadius: 8, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(59, 130, 246, 0.3)' }} onPress={() => setEco('NOTA')}>
              <Text style={{ color: '#3b82f6', fontWeight: 'bold' }}>+ Agregar Nota General</Text>
@@ -107,8 +107,8 @@ export default function NuevaIncidenciaScreen() {
 
           <Text style={styles.label}>Tipo de Incidencia</Text>
           <TouchableOpacity style={styles.selectBtn} onPress={() => setTipoModalVisible(true)}>
-            <Text style={[styles.selectBtnText, !tipo && { color: '#64748b' }]}>{tipo || 'Seleccionar Tipo'}</Text>
-            <Feather name="chevron-down" size={20} color="#94a3b8" />
+            <Text style={[styles.selectBtnText, !tipo && { color: theme.placeholderText }]}>{tipo || 'Seleccionar Tipo'}</Text>
+            <Feather name="chevron-down" size={20} color={theme.textMuted} />
           </TouchableOpacity>
 
           <Text style={styles.label}>Descripción / Notas</Text>
@@ -117,7 +117,7 @@ export default function NuevaIncidenciaScreen() {
             value={descripcion}
             onChangeText={setDescripcion}
             placeholder="Escribe los detalles aquí..."
-            placeholderTextColor="#64748b"
+            placeholderTextColor={theme.placeholderText}
             multiline
             numberOfLines={4}
           />
@@ -125,7 +125,7 @@ export default function NuevaIncidenciaScreen() {
 
         <View style={styles.footer}>
           <TouchableOpacity style={[styles.btnGuardar, saving && { opacity: 0.7 }]} onPress={handleSave} disabled={saving}>
-            {saving ? <ActivityIndicator color="#fff" size="small" /> : <Feather name="check" size={20} color="#fff" />}
+            {saving ? <ActivityIndicator color={theme.headerText} size="small" /> : <Feather name="check" size={20} color={theme.headerText} />}
             <Text style={styles.btnGuardarText}>{saving ? 'Guardando...' : 'Registrar Incidencia'}</Text>
           </TouchableOpacity>
         </View>
@@ -137,14 +137,14 @@ export default function NuevaIncidenciaScreen() {
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Seleccionar Unidad (ECO)</Text>
                 <TouchableOpacity onPress={() => setEcoModalVisible(false)}>
-                  <Feather name="x" size={24} color="#000000" />
+                  <Feather name="x" size={24} color={theme.text} />
                 </TouchableOpacity>
               </View>
               
               <TextInput
                 style={styles.searchInput}
                 placeholder="Buscar económico..."
-                placeholderTextColor="#4A4A4A"
+                placeholderTextColor={theme.placeholderText}
                 keyboardType="number-pad"
                 value={searchEco}
                 onChangeText={setSearchEco}
@@ -203,18 +203,18 @@ function getStyles(theme: any) { return StyleSheet.create({
   title: { fontSize: 18, fontWeight: '600', color: theme.text },
   content: { padding: 20 },
   label: { color: theme.textMuted, fontSize: 14, fontWeight: '500', marginBottom: 8, marginTop: 15 },
-  selectBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: theme.headerText, borderWidth: 1, borderColor: theme.border, borderRadius: 10, padding: 16 },
-  selectBtnText: { color: theme.text, fontSize: 16 },
-  textArea: { backgroundColor: theme.headerText, borderWidth: 1, borderColor: theme.border, borderRadius: 10, padding: 16, color: theme.text, fontSize: 16, textAlignVertical: 'top', minHeight: 120 },
+  selectBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 10, padding: 16 },
+  selectBtnText: { color: theme.inputText, fontSize: 16 },
+  textArea: { backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 10, padding: 16, color: theme.inputText, fontSize: 16, textAlignVertical: 'top', minHeight: 120 },
   footer: { padding: 20, borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.background },
   btnGuardar: { backgroundColor: theme.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 16, borderRadius: 12, gap: 8 },
   btnGuardarText: { color: theme.headerText, fontSize: 16, fontWeight: 'bold' },
   
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: { backgroundColor: theme.background, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, height: '70%' },
+  modalContent: { backgroundColor: theme.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, height: '70%' },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15, borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: 15 },
   modalTitle: { color: theme.text, fontSize: 18, fontWeight: 'bold' },
-  searchInput: { backgroundColor: theme.headerText, color: theme.text, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.border, fontSize: 16 },
+  searchInput: { backgroundColor: theme.inputBg, color: theme.inputText, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: theme.inputBorder, fontSize: 16 },
   modalItem: { paddingVertical: 15, borderBottomWidth: 1, borderBottomColor: theme.border },
   modalItemText: { color: theme.text, fontSize: 16 },
 });

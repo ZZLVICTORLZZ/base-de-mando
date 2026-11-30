@@ -1,3 +1,7 @@
-# Expo HAS CHANGED
+# Motor J2 — VERSIÓN EXCLUSIVA ANDROID (APK + Expo Go)
 
-Read the exact versioned docs at https://docs.expo.dev/versions/v56.0.0/ before writing any code.
+- Esta carpeta (`apps-moviles/app-motor-j2`) es **exclusivamente para la versión Android (APK / OTA Android)**.
+- **NO** publicar la versión Web/iPhone desde esta carpeta (`eas deploy` está prohibido aquí).
+- Publicar actualizaciones OTA **únicamente** para Android (`eas update --platform android ...`) y **siempre pidiendo confirmación al usuario tras revisar en Expo Go**.
+- La versión de iPhone/Navegador vive en su propia carpeta independiente: `apps-moviles/app-motor-j2-ios`.
+- Puerto local de desarrollo: `8081`.
