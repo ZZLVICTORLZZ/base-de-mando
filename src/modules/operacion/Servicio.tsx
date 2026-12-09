@@ -1,18 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, Clock, ListOrdered, LayoutGrid, ArrowLeft, ScanLine, QrCode, FileSignature, Activity } from 'lucide-react';
+import { Calendar, Clock, ListOrdered, LayoutGrid, ArrowLeft, ScanLine, FileSignature, Activity } from 'lucide-react';
 import { MonitorTreal } from '../../pages/MonitorTreal';
 import { PlantillasPredeterminadas } from './PlantillasPredeterminadas';
 import { RolDespegue } from './RolDespegue';
 import { OtpProyecciones } from './OtpProyecciones';
 import { Incidencias } from '../../pages/Incidencias';
-import { GestorQR } from '../qr/GestorQR';
 import { TarjetasFirmas } from './TarjetasFirmas';
 import { MiniListFirmas } from './MiniListFirmas';
 
 import { supabase } from '../../lib/supabaseClient';
 
 export const Servicio = () => {
-  const [view, setView] = useState<'dashboard' | 'tablas_dia' | 'rol_despegue' | 'roles_predeterminados' | 'otp' | 'incidencias' | 'gestor_qr' | 'tarjetas_firmas' | 'monitoreo_treal'>('dashboard');
+  const [view, setView] = useState<'dashboard' | 'tablas_dia' | 'rol_despegue' | 'roles_predeterminados' | 'otp' | 'incidencias' | 'tarjetas_firmas' | 'monitoreo_treal'>('dashboard');
   const [rolActivo, setRolActivo] = useState<any>(null);
   const [reporte, setReporte] = useState<any[]>([]);
 
@@ -125,20 +124,6 @@ export const Servicio = () => {
           </div>
 
           <div 
-            onClick={() => setView('gestor_qr')}
-            className="glass-card table-row-hover" 
-            style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'flex-start' }}
-          >
-            <div style={{ background: 'rgba(59, 130, 246, 0.2)', padding: '12px', borderRadius: 'var(--radius-md)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
-              <QrCode size={28} />
-            </div>
-            <div>
-              <h3 style={{ fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.25rem' }}>Gestor QR</h3>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Generación y exportación de códigos QR Saturno V.</p>
-            </div>
-          </div>
-
-          <div 
             onClick={() => setView('tarjetas_firmas')}
             className="glass-card table-row-hover" 
             style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'flex-start' }}
@@ -201,7 +186,6 @@ export const Servicio = () => {
         {view === 'otp' && <OtpProyecciones />}
         {view === 'monitoreo_treal' && <MonitorTreal />}
         {view === 'incidencias' && <Incidencias />}
-        {view === 'gestor_qr' && <GestorQR />}
         {view === 'tarjetas_firmas' && <TarjetasFirmas />}
         {view === 'tablas_dia' && (
           <div className="glass-panel" style={{ padding: '2rem' }}>

@@ -568,7 +568,6 @@ export default function EditorRolScreen() {
             <Text style={[styles.th, { flex: 0.9, color: theme.textMuted }]}>FREC.</Text>
             <Text style={[styles.th, { flex: 1.4, color: theme.textMuted }]}>HORARIO</Text>
             <Text style={[styles.th, { flex: 1.1, color: theme.text }]}>ECO</Text>
-            {!isReadOnly && <Text style={[styles.th, { width: 58, color: theme.textMuted }]}>ACC</Text>}
           </View>
         )}
         {isExporting ? (
@@ -751,27 +750,6 @@ export default function EditorRolScreen() {
                         placeholderTextColor={theme.placeholderText}
                       />
                     </View>
-
-                    {!isReadOnly && (
-                      <View style={{ width: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                        <TouchableOpacity
-                          activeOpacity={0.65}
-                          hitSlop={{ top: 8, bottom: 8, left: 4, right: 2 }}
-                          style={{ width: 26, height: 30, borderRadius: 7, backgroundColor: '#10b98120', borderWidth: 1, borderColor: '#10b98160', alignItems: 'center', justifyContent: 'center' }}
-                          onPress={() => handleInsertRow(index)}
-                        >
-                          <Feather name="plus" size={14} color="#10b981" />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          activeOpacity={0.65}
-                          hitSlop={{ top: 8, bottom: 8, left: 2, right: 4 }}
-                          style={{ width: 26, height: 30, borderRadius: 7, backgroundColor: '#ef444420', borderWidth: 1, borderColor: '#ef444460', alignItems: 'center', justifyContent: 'center' }}
-                          onPress={() => handleRemoveRow(row.id)}
-                        >
-                          <Feather name="trash-2" size={14} color="#ef4444" />
-                        </TouchableOpacity>
-                      </View>
-                    )}
                   </Pressable>
                 </Swipeable>
               );
@@ -968,10 +946,10 @@ function getStyles(theme: any) { return StyleSheet.create({
   td: { color: theme.text, fontSize: 14, textAlign: 'center' },
   
   inputCell: {
-    backgroundColor: theme.isDark ? theme.inputBg : '#EAE5CE',
+    backgroundColor: theme.inputBg,
     borderRadius: 20,
     borderWidth: 1.2,
-    borderColor: theme.isDark ? theme.inputBorder : '#C8C0AD',
+    borderColor: theme.inputBorder,
     paddingVertical: 8,
     paddingHorizontal: 8,
     fontSize: 14,

@@ -1492,7 +1492,7 @@ export default function EditorOTPScreen() {
                           onFocus={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); toggleExpand(null); }}
                           editable={!isReadOnly && isAllowedToEdit}
                           keyboardType="number-pad"
-                          maxLength={4}
+                          maxLength={2}
                           placeholder={unitCap > 0 ? `${unitCap}` : '--'}
                           placeholderTextColor={theme.placeholderText}
                         />
@@ -1658,7 +1658,7 @@ function getStyles(theme: any) { return StyleSheet.create({
   tableRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: theme.border, borderRadius: 8, marginBottom: 8, backgroundColor: theme.background },
   td: { color: theme.text, fontSize: 12, textAlign: 'center' },
   inputCell: {
-    backgroundColor: theme.isDark ? theme.inputBg : '#EAE5CE',
+    backgroundColor: theme.inputBg,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: theme.inputBorder,

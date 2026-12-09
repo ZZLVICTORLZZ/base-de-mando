@@ -85,6 +85,17 @@ export default function CTRScreen() {
     return matchesDate && matchesBase;
   });
 
+  const canEdit = (item: any) => {
+    if (userIsAdmin) return true;
+    const creator = String(item.creado_por || '')
+      .replace(/^\[TREAL\]\s*/i, '')
+      .split('|')[0]
+      .trim()
+      .toLowerCase();
+    const me = String(currentUser || '').trim().toLowerCase();
+    return Boolean(me && creator && creator === me);
+  };
+
   const handleDelete = (id: string) => {
     if (!userIsAdmin) {
       Alert.alert('Acceso Denegado', 'Solo los administradores pueden borrar tablas de TREAL.');
@@ -129,12 +140,14 @@ export default function CTRScreen() {
           >
             <Feather name="eye" size={18} color="#94a3b8" />
           </TouchableOpacity>
-          <TouchableOpacity 
-            style={styles.iconBtn}
-            onPress={() => router.push({ pathname: '/editor-treal', params: { rol_id: item.id, mode: 'edit' } })}
-          >
-            <Feather name="edit-2" size={18} color="#10b981" />
-          </TouchableOpacity>
+          {canEdit(item) && (
+            <TouchableOpacity 
+              style={styles.iconBtn}
+              onPress={() => router.push({ pathname: '/editor-treal', params: { rol_id: item.id, mode: 'edit' } })}
+            >
+              <Feather name="edit-2" size={18} color="#10b981" />
+            </TouchableOpacity>
+          )}
           {userIsAdmin && (
             <TouchableOpacity 
               style={styles.iconBtn}

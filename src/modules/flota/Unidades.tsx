@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Truck, Plus, Eye, Edit3, Trash2, Save, ArrowLeft, Search, LayoutGrid, Activity, ShieldAlert, Loader2 } from 'lucide-react';
+import { Truck, Plus, Eye, Edit3, Trash2, Save, ArrowLeft, Search, LayoutGrid, Activity, ShieldAlert, Loader2, QrCode } from 'lucide-react';
 import { supabase } from '../../lib/supabaseClient';
 import { isAdmin } from '../../lib/permissions';
+import { GestorQR } from '../qr/GestorQR';
 
 const tiposUnidad = ['Sprinter', 'Autobús', 'NV', 'Crafter', 'JAC'];
 
 export const Unidades = () => {
-  const [view, setView] = useState<'dashboard' | 'directorio_list' | 'directorio_form' | 'estado_list'>('dashboard');
+  const [view, setView] = useState<'dashboard' | 'directorio_list' | 'directorio_form' | 'estado_list' | 'gestor_qr'>('dashboard');
   const [unidades, setUnidades] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -212,6 +213,20 @@ export const Unidades = () => {
           </div>
 
           <div 
+            onClick={() => setView('gestor_qr')}
+            className="glass-card table-row-hover" 
+            style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'flex-start' }}
+          >
+            <div style={{ background: 'rgba(59, 130, 246, 0.2)', padding: '12px', borderRadius: 'var(--radius-md)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
+              <QrCode size={28} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.25rem' }}>Gestor QR</h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Generación y exportación de tarjetas y códigos QR de unidades.</p>
+            </div>
+          </div>
+
+          <div 
             className="glass-card" 
             style={{ padding: '2rem', opacity: 0.6, display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'flex-start' }}
           >
@@ -239,12 +254,20 @@ export const Unidades = () => {
         </button>
         <div>
           <h1 className="page-title">
-            {view === 'directorio_list' || view === 'directorio_form' ? 'Directorio de Flota' : 'Estado de Unidades'}
+            {view === 'directorio_list' || view === 'directorio_form'
+              ? 'Directorio de Flota'
+              : view === 'gestor_qr'
+              ? 'Gestor QR de Unidades'
+              : 'Estado de Unidades'}
           </h1>
           <p className="page-subtitle">
-            {view === 'directorio_list' ? 'Listado de unidades registradas' : 
-             view === 'directorio_form' ? (isReadOnly ? 'Detalles de la unidad' : (editingId ? 'Edición de registro' : 'Registro de nuevo vehículo')) : 
-             'Gestión de disponibilidad y estatus'}
+            {view === 'directorio_list'
+              ? 'Listado de unidades registradas'
+              : view === 'directorio_form'
+              ? (isReadOnly ? 'Detalles de la unidad' : (editingId ? 'Edición de registro' : 'Registro de nuevo vehículo'))
+              : view === 'gestor_qr'
+              ? 'Generación e impresión de tarjetones y códigos QR'
+              : 'Gestión de disponibilidad y estatus'}
           </p>
         </div>
       </div>
@@ -515,6 +538,7 @@ export const Unidades = () => {
           </div>
         </div>
       )}
+      {view === 'gestor_qr' && <GestorQR />}
     </div>
   );
 };

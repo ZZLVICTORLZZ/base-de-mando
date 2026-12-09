@@ -13,6 +13,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SyncManager } from '../src/services/SyncManager';
 import { decode } from 'base64-arraybuffer';
 
+let FileSystemLegacy: any = null;
+try {
+  FileSystemLegacy = require('expo-file-system/legacy');
+} catch {
+  try {
+    FileSystemLegacy = require('expo-file-system');
+  } catch {}
+}
+
 let ImagePicker: any = null;
 try {
   ImagePicker = require('expo-image-picker');
@@ -225,6 +234,9 @@ export default function EditorTREALScreen() {
   const [isCameraVisible, setIsCameraVisible] = useState(false);
   const [photoViewerVisible, setPhotoViewerVisible] = useState(false);
   const [photoViewerUrl, setPhotoViewerUrl] = useState('');
+  const [photoViewerFallbackUrl, setPhotoViewerFallbackUrl] = useState('');
+  const [photoLoading, setPhotoLoading] = useState(false);
+  const [photoLoadError, setPhotoLoadError] = useState(false);
   const [qrCooldown, setQrCooldown] = useState(false);
   
   
@@ -307,7 +319,7 @@ export default function EditorTREALScreen() {
     }
   };
 
-  const uploadSingleRowPhoto = async (targetIdRow: string, localUri: string, currentRowsSnapshot: any[], isPaxModal: boolean) => {
+  const uploadSingleRowPhoto = async (targetIdRow: string, localUri: string, currentRowsSnapshot: any[], isPaxModal: boolean, base64Data?: string) => {
     try {
       const strongSignal = await checkStrongNetworkSignal();
       if (!strongSignal) {
@@ -323,11 +335,21 @@ export default function EditorTREALScreen() {
       }
 
       const fileName = `treal_${targetIdRow}_${Date.now()}.jpg`;
-      const response = await fetch(localUri);
-      const blob = await response.blob();
-      const arrayBuffer = await new Response(blob).arrayBuffer();
+      let uploadBody: ArrayBuffer;
 
-      const { error } = await supabase.storage.from('checkin_photos').upload(fileName, arrayBuffer, { contentType: 'image/jpeg' });
+      if (base64Data) {
+        uploadBody = decode(base64Data);
+      } else if (Platform.OS !== 'web' && FileSystemLegacy?.readAsStringAsync) {
+        const b64 = await FileSystemLegacy.readAsStringAsync(localUri, {
+          encoding: FileSystemLegacy.EncodingType?.Base64 || 'base64',
+        });
+        uploadBody = decode(b64);
+      } else {
+        const response = await fetch(localUri);
+        uploadBody = await response.arrayBuffer();
+      }
+
+      const { error } = await supabase.storage.from('checkin_photos').upload(fileName, uploadBody, { contentType: 'image/jpeg', upsert: true });
       if (error) {
         throw error;
       }
@@ -336,7 +358,7 @@ export default function EditorTREALScreen() {
 
       setRows(prev => {
         const baseList = prev.length > 0 ? prev : currentRowsSnapshot;
-        const finalRows = baseList.map(r => r.id === targetIdRow ? { ...r, photoUrl: finalPhotoUrl, photoUploadStatus: 'uploaded' } : r);
+        const finalRows = baseList.map(r => r.id === targetIdRow ? { ...r, photoUrl: finalPhotoUrl, localPhotoUri: localUri, photoUploadStatus: 'uploaded' } : r);
         const targetId = activeRolId || (rol_id as string);
         if (targetId) {
           SyncManager.queueTREALUpdate(targetId, finalRows);
@@ -415,7 +437,7 @@ export default function EditorTREALScreen() {
       const manipResult = await ImageManipulator.manipulateAsync(
         result.assets[0].uri,
         [{ resize: { width: 800 } }],
-        { compress: 0.4, format: ImageManipulator.SaveFormat.JPEG }
+        { compress: 0.45, format: ImageManipulator.SaveFormat.JPEG, base64: true }
       );
 
       // Guardar inmediatamente la foto local y poner estado 'uploading' sin bloquear al checador
@@ -430,8 +452,8 @@ export default function EditorTREALScreen() {
         syncToOTP(initialRows);
       }
 
-      // Intentar subida verificando señal fuerte
-      uploadSingleRowPhoto(targetIdRow, manipResult.uri, initialRows, isPaxModal);
+      // Intentar subida verificando señal fuerte usando base64 nativo
+      uploadSingleRowPhoto(targetIdRow, manipResult.uri, initialRows, isPaxModal, manipResult.base64);
       return true;
 
     } catch (e) {
@@ -1237,13 +1259,14 @@ export default function EditorTREALScreen() {
   const handleConfirmManualRegistration = () => {
     const cleanEco = manualEcoInput.replace(/[^0-9]/g, '').trim();
     const cleanObs = manualObsInput.trim();
-    const cleanPax = manualPaxInput.replace(/[^0-9]/g, '').trim();
+    const cleanPax = manualPaxInput.replace(/[^0-9]/g, '').slice(0, 2).trim();
+    const markAsManual = userAccessLevel <= 9;
 
     if (!cleanEco) {
       Alert.alert('Unidad Requerida', 'Debes ingresar el número económico (ECO) de la unidad.');
       return;
     }
-    if (cleanObs.length < 3) {
+    if (userAccessLevel <= 9 && cleanObs.length < 3) {
       Alert.alert(
         'Justificación Obligatoria',
         'Debes escribir en Observaciones la justificación del porqué se realiza este registro de forma manual.'
@@ -1274,7 +1297,7 @@ export default function EditorTREALScreen() {
             horario: horarioToUse,
             pax: (isIndios || isLagos) ? (cleanPax || updatedRows[idx].pax || '') : updatedRows[idx].pax,
             observaciones: cleanObs,
-            es_manual: true,
+            es_manual: markAsManual,
             isGhost: false,
           };
           updatedRows = calculateTimes(updatedRows, idx, 'horario');
@@ -1293,7 +1316,7 @@ export default function EditorTREALScreen() {
           ruta: 'MEX',
           observaciones: cleanObs,
           pax: (isIndios || isLagos) ? cleanPax : '',
-          es_manual: true,
+          es_manual: markAsManual,
           isGhost: false,
         };
         updatedRows.splice(index + 1, 0, newRow);
@@ -1310,7 +1333,7 @@ export default function EditorTREALScreen() {
             pax: (isIndios || isLagos) ? cleanPax : '',
             observaciones: cleanObs,
             isGhost: false,
-            es_manual: true,
+            es_manual: markAsManual,
             highlightColor:
               updatedRows[ghostIndex].highlightColor === '#cbd5e1'
                 ? null
@@ -1330,7 +1353,7 @@ export default function EditorTREALScreen() {
             ruta: 'MEX',
             observaciones: cleanObs,
             pax: (isIndios || isLagos) ? cleanPax : '',
-            es_manual: true,
+            es_manual: markAsManual,
             isGhost: false,
           };
           updatedRows.push(newRow);
@@ -1808,15 +1831,14 @@ export default function EditorTREALScreen() {
         )}
 
         {!isExporting && (
-          <View style={{ flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 6, backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border, alignItems: 'center' }}>
-            <View style={{ flex: 0.4 }}><Text style={[styles.th, {fontSize: 7.5}, {color: theme.textMuted}]}>NO.</Text></View>
-            <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, {color: theme.textMuted}]}>FREC</Text></View>
-            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, {color: theme.textMuted}]}>HORA</Text></View>
-            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>ECO</Text></View>
-            {!isIndios && <View style={{ flex: 0.75, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, {color: theme.textMuted}]}>RUTA</Text></View>}
-            {(isIndios || isLagos) && <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, {color: theme.textMuted}]}>PAX</Text></View>}
-            <View style={{ flex: 0.75, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5}, {color: theme.textMuted}]}>OBS</Text></View>
-            {(!isReadOnly && isAllowedToEdit) && <View style={{ width: 58 }}><Text style={[styles.th, {fontSize: 7.5}, {color: theme.textMuted}]}>ACC</Text></View>}
+          <View style={{ flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 6, backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border, alignItems: 'center' }}>
+            <View style={{ flex: 0.4 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>NO.</Text></View>
+            <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>FREC</Text></View>
+            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>HORA</Text></View>
+            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.text}]}>ECO</Text></View>
+            {!isIndios && <View style={{ flex: 0.75, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>RUTA</Text></View>}
+            {(isIndios || isLagos) && <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>PAX</Text></View>}
+            <View style={{ flex: 0.8, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>OBS</Text></View>
           </View>
         )}
 
@@ -1874,9 +1896,9 @@ export default function EditorTREALScreen() {
                         {rows.slice(0, Math.ceil(rows.length / 2)).map((row) => (
                           <View key={row.id} style={[{ flexDirection: 'row', backgroundColor: row.highlightColor ? row.highlightColor : 'transparent', borderBottomWidth: 1, borderColor: baseColor, paddingVertical: 10, alignItems: 'center' }, row.es_manual && { borderWidth: 2, borderColor: '#ef4444', borderStyle: 'dashed', borderRadius: 4, marginVertical: 2 }, row.isGhost && { opacity: 0.35 }]}>
                             {renderTurnoIndicator(row, false, true)}
-                            <Text style={{ flex: 0.5, color: row.highlightColor ? '#0f172a' : baseColor, fontSize: 13, textAlign: 'center', fontWeight: 'bold' }}>{row.frec}</Text>
-                            <Text style={{ flex: 0.8, color: row.highlightColor ? '#0f172a' : baseColor, fontSize: 13, textAlign: 'center', fontWeight: 'bold' }}>{row.horario}</Text>
-                            <Text style={{ flex: 0.8, color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: 'bold' }}>{row.isGhost ? '-' : (row.eco || '-')}</Text>
+                            <Text style={{ flex: 0.5, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
+                            <Text style={{ flex: 0.8, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
+                            <Text style={{ flex: 0.8, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.isGhost ? '-' : (row.eco || '-')}</Text>
                             {!isIndios && <Text style={{ flex: 0.8, color: row.highlightColor ? '#0f172a' : (row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082'), fontSize: 11, textAlign: 'center', fontWeight: 'bold' }}>{row.ruta || '-'}</Text>}
                             {(isIndios || isLagos) && (
                               <View style={{ flex: 0.5, alignItems: 'center', justifyContent: 'center' }}>
@@ -1933,9 +1955,9 @@ export default function EditorTREALScreen() {
                           {rows.slice(Math.ceil(rows.length / 2)).map((row) => (
                             <View key={row.id} style={[{ flexDirection: 'row', backgroundColor: row.highlightColor ? row.highlightColor : 'transparent', borderBottomWidth: 1, borderColor: baseColor, paddingVertical: 10, alignItems: 'center' }, row.es_manual && { borderWidth: 2, borderColor: '#ef4444', borderStyle: 'dashed', borderRadius: 4, marginVertical: 2 }, row.isGhost && { opacity: 0.35 }]}>
                               {renderTurnoIndicator(row, false, true)}
-                              <Text style={{ flex: 0.6, color: row.highlightColor ? '#0f172a' : baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
-                              <Text style={{ flex: 1, color: row.highlightColor ? '#0f172a' : baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
-                              <Text style={{ flex: 1, color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.isGhost ? '-' : (row.eco || '-')}</Text>
+                              <Text style={{ flex: 0.6, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
+                              <Text style={{ flex: 1, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
+                              <Text style={{ flex: 1, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.isGhost ? '-' : (row.eco || '-')}</Text>
                               {!isIndios && <Text style={{ flex: 0.8, color: row.highlightColor ? '#0f172a' : (row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082'), fontSize: 11, textAlign: 'center', fontWeight: '900' }}>{row.ruta || '-'}</Text>}
                               {(isIndios || isLagos) && (
                               <View style={{ flex: 0.5, alignItems: 'center', justifyContent: 'center' }}>
@@ -2182,7 +2204,7 @@ export default function EditorTREALScreen() {
                             onFocus={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); toggleExpand(null); }}
                             editable={!isReadOnly && isAllowedToEdit}
                             keyboardType="number-pad"
-                            maxLength={3}
+                            maxLength={2}
                             placeholder={unitCap > 0 ? `${unitCap}` : '--'}
                             placeholderTextColor={theme.placeholderText}
                           />
@@ -2192,7 +2214,7 @@ export default function EditorTREALScreen() {
                   </View>
                 )}
 
-                <View style={{ flex: 0.75, paddingHorizontal: 1, alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ flex: 0.8, paddingHorizontal: 1, alignItems: 'center', justifyContent: 'center' }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
                     <TouchableOpacity 
                       activeOpacity={0.65}
@@ -2204,27 +2226,27 @@ export default function EditorTREALScreen() {
                     >
                       <Feather name="message-square" size={16} color={row.observaciones ? '#eab308' : theme.textMuted} />
                     </TouchableOpacity>
-                    {row.photoUrl ? (
+                    {(row.photoUrl || row.localPhotoUri) ? (
                       <TouchableOpacity 
                         activeOpacity={0.65}
                         hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-                        style={{ padding: 6, backgroundColor: '#10b98120', borderRadius: 8, marginLeft: 2, position: 'relative' }}
-                        onPress={() => { setPhotoViewerUrl(row.photoUrl); setPhotoViewerVisible(true); }}
+                        style={{ padding: 6, backgroundColor: row.photoUrl ? '#10b98120' : '#f59e0b20', borderRadius: 8, marginLeft: 3, position: 'relative', flexDirection: 'row', alignItems: 'center', gap: 2 }}
+                        onPress={() => {
+                          setPhotoLoadError(false);
+                          setPhotoLoading(true);
+                          setPhotoViewerUrl(row.photoUrl || row.localPhotoUri);
+                          setPhotoViewerFallbackUrl(row.localPhotoUri || '');
+                          setPhotoViewerVisible(true);
+                        }}
                       >
-                        <Feather name="camera" size={16} color="#10b981" />
-                        <View style={{ position: 'absolute', top: -3, right: -3, backgroundColor: '#10b981', borderRadius: 7, width: 13, height: 13, alignItems: 'center', justifyContent: 'center' }}>
-                          <Feather name="check" size={9} color="#ffffff" />
-                        </View>
-                      </TouchableOpacity>
-                    ) : row.localPhotoUri ? (
-                      <TouchableOpacity 
-                        activeOpacity={0.65}
-                        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-                        style={{ padding: 5, backgroundColor: '#f59e0b20', borderRadius: 8, marginLeft: 2, flexDirection: 'row', alignItems: 'center', gap: 3 }}
-                        onPress={() => { setPhotoViewerUrl(row.localPhotoUri); setPhotoViewerVisible(true); }}
-                      >
-                        <ActivityIndicator size="small" color="#f59e0b" style={{ transform: [{ scale: 0.65 }] }} />
-                        <Feather name="camera" size={14} color="#f59e0b" />
+                        <Feather name="camera" size={16} color={row.photoUrl ? '#10b981' : '#f59e0b'} />
+                        {row.photoUrl ? (
+                          <View style={{ position: 'absolute', top: -3, right: -3, backgroundColor: '#10b981', borderRadius: 7, width: 13, height: 13, alignItems: 'center', justifyContent: 'center' }}>
+                            <Feather name="check" size={9} color="#ffffff" />
+                          </View>
+                        ) : (
+                          <ActivityIndicator size="small" color="#f59e0b" style={{ transform: [{ scale: 0.55 }], marginLeft: -2 }} />
+                        )}
                       </TouchableOpacity>
                     ) : null}
                   </View>
@@ -2253,73 +2275,73 @@ export default function EditorTREALScreen() {
                     );
                   })()}
                 </View>
-
-                {(!isReadOnly && isAllowedToEdit) && (
-                  <View style={{ width: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                    <TouchableOpacity
-                      activeOpacity={0.65}
-                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 2 }}
-                      style={{ width: 26, height: 30, borderRadius: 7, backgroundColor: '#10b98120', borderWidth: 1, borderColor: '#10b98160', alignItems: 'center', justifyContent: 'center' }}
-                      onPress={() => handleInsertRow(index)}
-                    >
-                      <Feather name="plus" size={14} color="#10b981" />
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      activeOpacity={0.65}
-                      hitSlop={{ top: 8, bottom: 8, left: 2, right: 4 }}
-                      style={{ width: 26, height: 30, borderRadius: 7, backgroundColor: '#ef444420', borderWidth: 1, borderColor: '#ef444460', alignItems: 'center', justifyContent: 'center' }}
-                      onPress={() => handleRemoveRow(row.id)}
-                    >
-                      <Feather name="trash-2" size={14} color="#ef4444" />
-                    </TouchableOpacity>
-                  </View>
-                )}
               </Pressable>
               </Swipeable>
               </View>
               );
             }}
-            ListFooterComponent={<View style={{ height: 300 }} />}
+            ListFooterComponent={<View style={{ height: 140 }} />}
           />
-          <View style={{ position: 'absolute', bottom: 160, alignSelf: 'center', alignItems: 'center', zIndex: 100 }}>
-            <TouchableOpacity 
-              style={{ backgroundColor: '#3b82f6', borderColor: '#2563eb', borderWidth: 1, width: 64, height: 64, borderRadius: 16, justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 8, marginBottom: 15 }} 
-              onPress={openCamera}
-            >
-              <Feather name="camera" size={32} color="#ffffff" />
-            </TouchableOpacity>
+          {!isReadOnly && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 8, backgroundColor: theme.surface, borderTopWidth: 1, borderTopColor: theme.border }}>
+              {/* Izquierda: 3 Marcatextos (Azul, Amarillo, Rojo) */}
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 8 }}>
+                <TouchableOpacity 
+                  style={[styles.colorCircle, { backgroundColor: 'transparent', borderWidth: 1, borderColor: theme.textMuted }, activeColor === null && styles.colorCircleActive]} 
+                  onPress={() => setActiveColor(null)}
+                >
+                  <Feather name="slash" size={14} color={theme.textMuted} />
+                </TouchableOpacity>
+                {COLORS.map(c => (
+                  <TouchableOpacity 
+                    key={c}
+                    style={[styles.colorCircle, { backgroundColor: c }, activeColor === c && styles.colorCircleActive]}
+                    onPress={() => setActiveColor(c)}
+                  />
+                ))}
+              </View>
 
-            <View style={{ flexDirection: 'row', gap: 15 }}>
-              <TouchableOpacity 
-                style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: theme.surface, paddingVertical: 3, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: '#f97316', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 3, elevation: 4 }} 
-                onPress={handleAddRow}
-              >
-                <Feather name="plus" size={16} color="#f97316" />
-                <Text style={{ color: '#f97316', marginLeft: 5, fontSize: 11, fontWeight: '900' }}>Registro Manual</Text>
-              </TouchableOpacity>
-              
-              
+              {/* Centro: Botón QR destacado y elevado */}
+              <View style={{ alignItems: 'center', justifyContent: 'center', marginHorizontal: 8 }}>
+                <TouchableOpacity 
+                  activeOpacity={0.8}
+                  style={{
+                    backgroundColor: '#2563EB',
+                    borderColor: theme.isDark ? '#60A5FA' : '#FFFFFF',
+                    borderWidth: 3,
+                    width: 66,
+                    height: 66,
+                    borderRadius: 33,
+                    marginTop: -26,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    shadowColor: '#2563EB',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.45,
+                    shadowRadius: 8,
+                    elevation: 10,
+                  }} 
+                  onPress={openCamera}
+                >
+                  <Feather name="camera" size={26} color="#ffffff" />
+                  <Text style={{ color: '#ffffff', fontSize: 10, fontWeight: '900', marginTop: 1, letterSpacing: 0.5 }}>QR</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Derecha: Registro Manual */}
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' }}>
+                <TouchableOpacity 
+                  activeOpacity={0.75}
+                  style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#f9731618', paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: '#f97316' }} 
+                  onPress={handleAddRow}
+                >
+                  <Feather name="plus" size={15} color="#f97316" />
+                  <Text style={{ color: '#f97316', marginLeft: 4, fontSize: 11, fontWeight: '900' }}>Manual</Text>
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
+          )}
           </>
-        )}
-
-        {!isReadOnly && !isExporting && (
-          <View style={[styles.marcatextosContainer, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <TouchableOpacity 
-              style={[styles.colorCircle, { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#64748b', marginRight: 10 }, activeColor === null && styles.colorCircleActive]} 
-              onPress={() => setActiveColor(null)}
-            >
-              <Feather name="slash" size={16} color="#64748b" />
-            </TouchableOpacity>
-            {COLORS.map(c => (
-              <TouchableOpacity 
-                key={c}
-                style={[styles.colorCircle, { backgroundColor: c }, activeColor === c && styles.colorCircleActive]}
-                onPress={() => setActiveColor(c)}
-              />
-            ))}
-          </View>
         )}
 
         <View style={[styles.footer, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
@@ -2441,12 +2463,14 @@ export default function EditorTREALScreen() {
                 </TouchableOpacity>
               </View>
 
-              <View style={{ backgroundColor: '#f9731618', borderWidth: 1, borderColor: '#f97316', borderRadius: 10, padding: 10, marginBottom: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Feather name="camera" size={18} color="#f97316" />
-                <Text style={{ flex: 1, fontSize: 12, color: theme.text, fontWeight: '700' }}>
-                  Todo registro manual requiere justificación obligatoria en Observaciones y fotografía de la unidad.
-                </Text>
-              </View>
+              {userAccessLevel <= 9 && (
+                <View style={{ backgroundColor: '#f9731618', borderWidth: 1, borderColor: '#f97316', borderRadius: 10, padding: 10, marginBottom: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Feather name="camera" size={18} color="#f97316" />
+                  <Text style={{ flex: 1, fontSize: 12, color: theme.text, fontWeight: '700' }}>
+                    Todo registro manual requiere justificación obligatoria en Observaciones y fotografía de la unidad.
+                  </Text>
+                </View>
+              )}
 
               <View style={{ flexDirection: 'row', gap: 10, marginBottom: 14 }}>
                 <View style={{ flex: 1 }}>
@@ -2471,20 +2495,20 @@ export default function EditorTREALScreen() {
                       placeholder="Ej. 18"
                       placeholderTextColor={theme.placeholderText}
                       keyboardType="number-pad"
-                      maxLength={3}
+                      maxLength={2}
                     />
                   </View>
                 )}
               </View>
 
-              <Text style={{ fontSize: 12, fontWeight: '800', color: '#f97316', marginBottom: 6 }}>
-                JUSTIFICACIÓN EN OBSERVACIONES (OBLIGATORIA) *
+              <Text style={{ fontSize: 12, fontWeight: '800', color: userAccessLevel > 9 ? theme.textMuted : '#f97316', marginBottom: 6 }}>
+                {userAccessLevel > 9 ? 'OBSERVACIONES (OPCIONAL)' : 'JUSTIFICACIÓN EN OBSERVACIONES (OBLIGATORIA) *'}
               </Text>
               <TextInput
-                style={{ backgroundColor: theme.inputBg, borderWidth: 1.5, borderColor: '#f97316', borderRadius: 12, color: theme.inputText, padding: 14, fontSize: 15, marginBottom: 18, minHeight: 80, textAlignVertical: 'top' }}
+                style={{ backgroundColor: theme.inputBg, borderWidth: 1.5, borderColor: userAccessLevel > 9 ? theme.inputBorder : '#f97316', borderRadius: 12, color: theme.inputText, padding: 14, fontSize: 15, marginBottom: 18, minHeight: 80, textAlignVertical: 'top' }}
                 value={manualObsInput}
                 onChangeText={setManualObsInput}
-                placeholder="Explica por qué se realiza el registro manual (ej. QR dañado, unidad sin etiqueta)..."
+                placeholder={userAccessLevel > 9 ? 'Notas u observaciones (opcional)...' : 'Explica por qué se realiza el registro manual (ej. QR dañado, unidad sin etiqueta)...'}
                 placeholderTextColor={theme.placeholderText}
                 multiline={true}
                 numberOfLines={3}
@@ -2509,13 +2533,48 @@ export default function EditorTREALScreen() {
       
       {/* Visor de Fotos */}
       <Modal visible={photoViewerVisible} transparent={true} animationType="fade" onRequestClose={() => setPhotoViewerVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center' }}>
-          <TouchableOpacity style={{ position: 'absolute', top: 50, right: 20, zIndex: 10, padding: 10 }} onPress={() => setPhotoViewerVisible(false)}>
-            <Feather name="x" size={32} color="#fff" />
-          </TouchableOpacity>
-          {photoViewerUrl ? (
-            <Image source={{ uri: photoViewerUrl }} style={{ width: '100%', height: '80%', resizeMode: 'contain' }} />
-          ) : null}
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
+          <View style={{ position: 'absolute', top: 44, left: 16, right: 16, zIndex: 20, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ color: '#ffffff', fontSize: 16, fontWeight: '900' }}>Foto de Evidencia</Text>
+            <TouchableOpacity
+              style={{ backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 20, padding: 8 }}
+              onPress={() => setPhotoViewerVisible(false)}
+            >
+              <Feather name="x" size={24} color="#fff" />
+            </TouchableOpacity>
+          </View>
+
+          {photoLoading && !photoLoadError && (
+            <ActivityIndicator size="large" color="#10b981" style={{ position: 'absolute', zIndex: 10 }} />
+          )}
+
+          {photoViewerUrl && !photoLoadError ? (
+            <Image
+              source={{ uri: photoViewerUrl }}
+              style={{ width: '96%', height: '74%', borderRadius: 12 }}
+              resizeMode="contain"
+              onLoadStart={() => setPhotoLoading(true)}
+              onLoadEnd={() => setPhotoLoading(false)}
+              onError={() => {
+                if (photoViewerFallbackUrl && photoViewerUrl !== photoViewerFallbackUrl) {
+                  setPhotoViewerUrl(photoViewerFallbackUrl);
+                } else {
+                  setPhotoLoading(false);
+                  setPhotoLoadError(true);
+                }
+              }}
+            />
+          ) : (
+            <View style={{ alignItems: 'center', padding: 24 }}>
+              <Feather name="image" size={44} color="#94a3b8" />
+              <Text style={{ color: '#e2e8f0', fontSize: 15, fontWeight: 'bold', marginTop: 12, textAlign: 'center' }}>
+                No se pudo cargar la fotografía
+              </Text>
+              <Text style={{ color: '#94a3b8', fontSize: 12, marginTop: 6, textAlign: 'center' }}>
+                Verifica tu conexión o vuelve a capturar la evidencia.
+              </Text>
+            </View>
+          )}
         </View>
       </Modal>
 

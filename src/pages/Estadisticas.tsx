@@ -1,314 +1,1028 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Activity, TrendingUp, Clock, Calendar, CheckCircle2, 
-  BarChart3, RefreshCw, Filter, ArrowUpRight, Zap, Layers, ShieldCheck,
-  Info, Users, MapPin, FileText, Lightbulb, HelpCircle
+import { useState, useEffect, useMemo } from 'react';
+import {
+  Activity,
+  TrendingUp,
+  TrendingDown,
+  Clock,
+  Calendar,
+  BarChart3,
+  RefreshCw,
+  Zap,
+  Users,
+  MapPin,
+  Lightbulb,
+  Flame,
+  Moon,
+  Grid,
+  Table as TableIcon,
+  Sun,
+  Sunset,
+  Database,
+  Gauge,
+  Bus,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import { supabase } from '../modules/core/supabaseClient';
+import { getTrealBase } from '../lib/trealUtils';
 import './Estadisticas.css';
 
-interface RolRow {
-  no?: number;
+interface RawRow {
+  no?: number | string;
   horario?: string;
   frec?: string;
   eco?: string;
-  pasajeros?: number;
-  aforo?: number;
+  pax?: number | string;
+  pasajeros?: number | string;
+  aforo?: number | string;
+  isGhost?: boolean;
+  ruta?: string;
 }
 
-interface RolDelDiaRecord {
+interface RawTableRecord {
   id: string;
-  fecha?: string;
-  creado_por?: string;
-  plantilla_base_id?: string;
-  rows?: RolRow[];
-  created_at?: string;
+  source: 'OTP' | 'TREAL';
+  fecha: string;
+  baseName: string;
+  creado_por: string;
+  rows: RawRow[];
+}
+
+const DAYS_ORDER = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] as const;
+const SHORT_DAYS: Record<string, string> = {
+  Lunes: 'Lun',
+  Martes: 'Mar',
+  Miércoles: 'Mié',
+  Jueves: 'Jue',
+  Viernes: 'Vie',
+  Sábado: 'Sáb',
+  Domingo: 'Dom',
+};
+
+const DAY_COLORS: Record<string, string> = {
+  Lunes: '#3b82f6',
+  Martes: '#a855f7',
+  Miércoles: '#06b6d4',
+  Jueves: '#ec4899',
+  Viernes: '#10b981',
+  Sábado: '#f59e0b',
+  Domingo: '#ef4444',
+};
+
+const HOURS_LIST = Array.from({ length: 21 }, (_, i) => {
+  const h = (i + 4) % 24;
+  return `${String(h).padStart(2, '0')}:00`;
+});
+
+function formatHourShort(hourStr: string): string {
+  const h = parseInt(hourStr.split(':')[0], 10);
+  if (h === 0) return '12 AM';
+  if (h < 12) return `${h} AM`;
+  if (h === 12) return '12 PM';
+  return `${h - 12} PM`;
+}
+
+function formatHourRange(hourStr: string): string {
+  const h = parseInt(hourStr.split(':')[0], 10);
+  const next = (h + 1) % 24;
+  return `${String(h).padStart(2, '0')}:00 - ${String(next).padStart(2, '0')}:00`;
+}
+
+type SlotInterval = 15 | 20 | 30 | 60;
+
+function getSlotMeta(interval: SlotInterval) {
+  const count = 60 / interval;
+  const indices = Array.from({ length: count }, (_, i) => i);
+  const marks = indices.map((i) => `:${String(i * interval).padStart(2, '0')}`);
+  const shortLabels =
+    interval === 60
+      ? ['Hora completa']
+      : indices.map((i) => {
+          const start = String(i * interval).padStart(2, '0');
+          const endMin = (i + 1) * interval;
+          const end = endMin === 60 ? '00' : String(endMin).padStart(2, '0');
+          return `:${start} - :${end}`;
+        });
+  return { count, indices, marks, shortLabels };
+}
+
+function formatSlotRange(hourStr: string, slotIdx: number, interval: SlotInterval): string {
+  const h = parseInt(hourStr.split(':')[0], 10);
+  const hh = String(h).padStart(2, '0');
+  const nextH = String((h + 1) % 24).padStart(2, '0');
+  const startM = String(slotIdx * interval).padStart(2, '0');
+  const endTotal = (slotIdx + 1) * interval;
+  if (endTotal >= 60) {
+    return `${hh}:${startM} - ${nextH}:00`;
+  }
+  return `${hh}:${startM} - ${hh}:${String(endTotal).padStart(2, '0')}`;
+}
+
+function getTodayISO(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function normalizeDateStr(rawFecha?: string, createdAt?: string): string {
+  if (rawFecha && /^\d{4}-\d{2}-\d{2}/.test(rawFecha)) return rawFecha.slice(0, 10);
+  if (rawFecha && /^\d{2}\/\d{2}\/\d{4}$/.test(rawFecha)) {
+    const [dd, mm, yyyy] = rawFecha.split('/');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  if (createdAt) return createdAt.slice(0, 10);
+  return getTodayISO();
+}
+
+function extractOtpBase(rol: any): string {
+  if (rol?.creado_por && String(rol.creado_por).includes('|')) {
+    const p = String(rol.creado_por).split('|')[1]?.trim();
+    if (p) return p;
+  }
+  const rel = rol?.plantillas_predeterminadas;
+  const fromRel = Array.isArray(rel) ? rel[0]?.name : rel?.name;
+  return fromRel || 'Base General';
+}
+
+function parsePax(row: RawRow): number | null {
+  const raw = row.pax ?? row.pasajeros ?? row.aforo;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const num = parseInt(String(raw).replace(/[^0-9]/g, ''), 10);
+  if (isNaN(num) || num < 0 || num > 120) return null;
+  return num;
+}
+
+function parseTimeMinutes(horario?: string): { h: number; m: number; totalMins: number } | null {
+  if (!horario || !horario.includes(':') || horario === '--:--') return null;
+  const [hStr, mStr] = horario.trim().split(':');
+  const h = parseInt(hStr, 10);
+  const m = parseInt(mStr, 10);
+  if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return { h, m, totalMins: h * 60 + m };
+}
+
+function getDayNameFromISO(fechaISO: string): string {
+  const d = new Date(fechaISO + 'T12:00:00');
+  const idx = (d.getDay() + 6) % 7; // Lunes = 0
+  return DAYS_ORDER[idx] || 'Lunes';
 }
 
 export function Estadisticas() {
-  const [activeTab, setActiveTab] = useState<'analisis_servicio' | 'rendimiento_eco'>('analisis_servicio');
-  const [agrupacion, setAgrupacion] = useState<'horario' | 'dia' | 'semana' | 'mes'>('horario');
+  const [viewMode, setViewMode] = useState<'resumen' | 'turnos20' | 'heatmap' | 'tabla'>('resumen');
+  const [slotInterval, setSlotInterval] = useState<SlotInterval>(20);
+  const [slot20Filter, setSlot20Filter] = useState<'todos' | 'optimos30' | 'parciales22'>('todos');
+  const [dataSource, setDataSource] = useState<'AMBAS' | 'TREAL' | 'OTP'>('AMBAS');
   const [selectedBase, setSelectedBase] = useState<string>('TODAS');
-  const [selectedOtpId, setSelectedOtpId] = useState<string>('TODAS');
-  const [fechaInicio, setFechaInicio] = useState<string>('');
-  const [fechaFin, setFechaFin] = useState<string>('');
-  const [compareDays, setCompareDays] = useState<string[]>(['Lunes', 'Viernes', 'Sábado']);
+  const [selectedDay, setSelectedDay] = useState<string>('TODOS');
+  const [datePreset, setDatePreset] = useState<'7d' | '30d' | 'all' | 'custom'>('30d');
+  const [fechaInicio, setFechaInicio] = useState<string>(() => getTodayISO(-30));
+  const [fechaFin, setFechaFin] = useState<string>(() => getTodayISO(0));
   const [loading, setLoading] = useState<boolean>(false);
-  const [rawRoles, setRawRoles] = useState<RolDelDiaRecord[]>([]);
 
-  const DAY_COLORS: { [key: string]: string } = {
-    'Lunes': '#0088ff',
-    'Martes': '#a855f7',
-    'Miércoles': '#06b6d4',
-    'Jueves': '#ec4899',
-    'Viernes': '#10b981',
-    'Sábado': '#f59e0b',
-    'Domingo': '#ef4444',
-  };
+  const [allRecords, setAllRecords] = useState<RawTableRecord[]>([]);
+  const [unidadesCapMap, setUnidadesCapMap] = useState<Record<string, number>>({});
 
   useEffect(() => {
-    fetchRealAnalyticsData();
+    fetchAllLogisticsData();
   }, []);
 
-  const fetchRealAnalyticsData = async () => {
+  const applyDatePreset = (preset: '7d' | '30d' | 'all') => {
+    setDatePreset(preset);
+    if (preset === '7d') {
+      setFechaInicio(getTodayISO(-7));
+      setFechaFin(getTodayISO(0));
+    } else if (preset === '30d') {
+      setFechaInicio(getTodayISO(-30));
+      setFechaFin(getTodayISO(0));
+    } else {
+      setFechaInicio('');
+      setFechaFin('');
+    }
+  };
+
+  const fetchAllLogisticsData = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('roles_del_dia')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const [otpRes, trealRes, unidadesRes] = await Promise.all([
+        supabase
+          .from('roles_del_dia')
+          .select('id, fecha, created_at, creado_por, rows, plantillas_predeterminadas(name)')
+          .ilike('creado_por', '[OTP]%')
+          .order('fecha', { ascending: false })
+          .limit(400),
+        supabase
+          .from('tablas_treal')
+          .select('id, fecha, created_at, creado_por, rows, plantillas_predeterminadas(name)')
+          .order('fecha', { ascending: false })
+          .limit(400),
+        supabase.from('unidades').select('numero, capacidad, pasajeros, aforo, asientos'),
+      ]);
 
-      if (data && !error) {
-        setRawRoles(data);
-      }
+      const capMap: Record<string, number> = {};
+      (unidadesRes.data || []).forEach((u: any) => {
+        const key = String(u.numero || '').replace(/[^0-9]/g, '');
+        const cap = Number(u.capacidad || u.pasajeros || u.aforo || u.asientos || 0);
+        if (key && cap > 0) capMap[key] = cap;
+      });
+      setUnidadesCapMap(capMap);
+
+      const normalized: RawTableRecord[] = [];
+
+      (trealRes.data || []).forEach((t: any) => {
+        normalized.push({
+          id: `treal_${t.id}`,
+          source: 'TREAL',
+          fecha: normalizeDateStr(t.fecha, t.created_at),
+          baseName: getTrealBase(t),
+          creado_por: t.creado_por || '',
+          rows: Array.isArray(t.rows) ? t.rows : [],
+        });
+      });
+
+      (otpRes.data || []).forEach((r: any) => {
+        normalized.push({
+          id: `otp_${r.id}`,
+          source: 'OTP',
+          fecha: normalizeDateStr(r.fecha, r.created_at),
+          baseName: extractOtpBase(r),
+          creado_por: r.creado_por || '',
+          rows: Array.isArray(r.rows) ? r.rows : [],
+        });
+      });
+
+      setAllRecords(normalized);
     } catch (e) {
-      console.error('Error al consultar tablas OTP para análisis:', e);
+      console.error('Error cargando datos logísticos:', e);
     } finally {
       setLoading(false);
     }
   };
 
-  // CEREBRO REAL DE ANÁLIS: Procesa y agrupa las tablas OTP por Base, Hoja OTP específica y Rango de Fechas -> Horario / Día / Semana / Mes
-  const analyticsEngine = useMemo(() => {
-    // 1. Filtrar por Base, Hoja OTP y Rango de Fechas (Desde - Hasta)
-    const filteredRoles = rawRoles.filter(rol => {
-      // Filtro de Hoja OTP específica
-      if (selectedOtpId !== 'TODAS' && String(rol.id) !== selectedOtpId) {
-        return false;
-      }
-
-      // Filtro de Base
+  // =========================================================================
+  // MOTOR LOGÍSTICO REAL — Cálculos por Día, Hora Pico, Hora Muerta, 30-min, Ocupación
+  // =========================================================================
+  const logistics = useMemo(() => {
+    // 1. Filtrar tablas por Fuente, Base y Rango de Fechas
+    // En modo AMBAS: si para una misma fecha+base existe TREAL con filas reales, preferimos TREAL para evitar duplicar conteo con OTP; si no existe TREAL para esa fecha+base, usamos OTP.
+    const baseFiltered = allRecords.filter((rec) => {
+      if (dataSource !== 'AMBAS' && rec.source !== dataSource) return false;
       if (selectedBase !== 'TODAS') {
-        const creator = (rol.creado_por || '').toUpperCase();
-        const baseId = (rol.plantilla_base_id || '').toUpperCase();
-        const baseNormalized = selectedBase.toUpperCase();
-        if (!creator.includes(baseNormalized) && !baseId.includes(baseNormalized)) {
-          return false;
-        }
+        const target = selectedBase.toLowerCase();
+        const b = rec.baseName.toLowerCase();
+        const c = rec.creado_por.toLowerCase();
+        const matches =
+          (target.includes('indios') && (b.includes('indios') || c.includes('indios'))) ||
+          (target.includes('lago') && (b.includes('lago') || c.includes('lago'))) ||
+          (target.includes('nuevos') && (b.includes('nuevos') || b.includes('paseos') || c.includes('nuevos')));
+        if (!matches) return false;
       }
-
-      // Filtro de Fechas (Calendario Desde - Hasta)
-      const fechaRol = rol.fecha || (rol.created_at ? rol.created_at.split('T')[0] : '');
-      if (fechaInicio && fechaRol && fechaRol < fechaInicio) return false;
-      if (fechaFin && fechaRol && fechaRol > fechaFin) return false;
-
+      if (fechaInicio && rec.fecha < fechaInicio) return false;
+      if (fechaFin && rec.fecha > fechaFin) return false;
       return true;
     });
 
-    // Horario por defecto (cubierto desde 04:00 hasta el cierre a las 00:00)
-    const hoursMap: { [hour: string]: { hour: string; label: string; corridas: number; pasajeros: number } } = {};
-    const hourlyByDayMap: { [hour: string]: { [day: string]: number } } = {};
-
-    const defaultHours = ['04:00','05:00','06:00','07:00','08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00','22:00','23:00','00:00'];
-    defaultHours.forEach(h => {
-      const numH = parseInt(h.split(':')[0], 10);
-      const ampm = h === '00:00' ? '12 AM (Cierre)' : numH < 12 ? `${numH} AM` : numH === 12 ? `12 PM` : `${numH - 12} PM`;
-      hoursMap[h] = { hour: h, label: ampm, corridas: 0, pasajeros: 0 };
-      hourlyByDayMap[h] = { Lunes: 0, Martes: 0, Miércoles: 0, Jueves: 0, Viernes: 0, Sábado: 0, Domingo: 0 };
-    });
-
-    // Días de la semana map y rastreo de fechas distintas analizadas por cada día
-    const daysOrder = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-    const daysMap: { [day: string]: { day: string; corridas: number; pasajeros: number } } = {
-      'Lunes': { day: 'Lunes', corridas: 0, pasajeros: 0 },
-      'Martes': { day: 'Martes', corridas: 0, pasajeros: 0 },
-      'Miércoles': { day: 'Miércoles', corridas: 0, pasajeros: 0 },
-      'Jueves': { day: 'Jueves', corridas: 0, pasajeros: 0 },
-      'Viernes': { day: 'Viernes', corridas: 0, pasajeros: 0 },
-      'Sábado': { day: 'Sábado', corridas: 0, pasajeros: 0 },
-      'Domingo': { day: 'Domingo', corridas: 0, pasajeros: 0 },
-    };
-
-    const dayDatesMap: { [day: string]: Set<string> } = {
-      'Lunes': new Set(),
-      'Martes': new Set(),
-      'Miércoles': new Set(),
-      'Jueves': new Set(),
-      'Viernes': new Set(),
-      'Sábado': new Set(),
-      'Domingo': new Set(),
-    };
-
-    // Semanas map y Meses map
-    const weeksMap: { [weekLabel: string]: { weekLabel: string; corridas: number; pasajeros: number } } = {};
-    const monthsMap: { [mes: string]: { mes: string; corridas: number; pasajeros: number } } = {};
-
-    let totalCorridas = 0;
-    let totalPasajeros = 0;
-    let totalFrecMinutes = 0;
-    let countFrecEntries = 0;
-
-    // Procesar cada fila de las tablas OTP reales
-    if (filteredRoles.length > 0) {
-      filteredRoles.forEach(rol => {
-        const fechaStr = rol.fecha || (rol.created_at ? rol.created_at.split('T')[0] : '2026-07-13');
-        const dateObj = new Date(fechaStr + 'T12:00:00');
-        const dayIdx = (dateObj.getDay() + 6) % 7; // Lunes = 0
-        const dayName = daysOrder[dayIdx] || 'Lunes';
-        
-        dayDatesMap[dayName]?.add(fechaStr);
-
-        // Calcular inicio de semana (Lunes de esa semana)
-        const mondayDate = new Date(dateObj);
-        mondayDate.setDate(dateObj.getDate() - dayIdx);
-        const weekLabel = `Semana del ${String(mondayDate.getDate()).padStart(2, '0')}/${String(mondayDate.getMonth() + 1).padStart(2, '0')}/${mondayDate.getFullYear()}`;
-        if (!weeksMap[weekLabel]) {
-          weeksMap[weekLabel] = { weekLabel, corridas: 0, pasajeros: 0 };
+    // Deduplicación inteligente en modo AMBAS (T.REAL tiene prioridad sobre OTP para la misma fecha+base cuando T.REAL tiene PAX)
+    const trealWithPaxKeys = new Set<string>();
+    if (dataSource === 'AMBAS') {
+      baseFiltered.forEach((rec) => {
+        if (rec.source === 'TREAL') {
+          const hasAnyPax = rec.rows.some((r) => !r.isGhost && (parsePax(r) ?? 0) > 0);
+          if (hasAnyPax) {
+            trealWithPaxKeys.add(`${rec.fecha}__${rec.baseName.toLowerCase().trim()}`);
+          }
         }
-
-        const monthNames = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-        const monthName = `${monthNames[dateObj.getMonth()]} ${dateObj.getFullYear()}`;
-        if (!monthsMap[monthName]) {
-          monthsMap[monthName] = { mes: monthName, corridas: 0, pasajeros: 0 };
-        }
-
-        const rows = rol.rows || [];
-        rows.forEach(row => {
-          if (!row.horario || !row.horario.includes(':')) return;
-          const hParts = row.horario.split(':');
-          const hourKey = `${String(parseInt(hParts[0], 10)).padStart(2, '0')}:00`;
-
-          // Leemos el pasaje real de la fila (puede venir como pasajeros, pax o aforo). Tope máximo 36 por unidad.
-          const rawPax = Number(row.pasajeros ?? row.pax ?? row.aforo ?? 0);
-          const pasx = !isNaN(rawPax) && rawPax >= 0 ? Math.min(36, rawPax) : 0;
-
-          // Leer frecuencia entre salidas (minutos)
-          const frecVal = Number(String(row.frec || '').replace(/[^0-9]/g, ''));
-          if (!isNaN(frecVal) && frecVal > 0 && frecVal <= 180) {
-            totalFrecMinutes += frecVal;
-            countFrecEntries += 1;
-          }
-
-          totalCorridas += 1;
-          totalPasajeros += pasx;
-
-          // Agrupar corrida y pasaje en la hora exacta en la que sale
-          if (hoursMap[hourKey]) {
-            hoursMap[hourKey].corridas += 1;
-            hoursMap[hourKey].pasajeros += pasx;
-          } else {
-            hoursMap[hourKey] = {
-              hour: hourKey,
-              label: hourKey === '00:00' ? '12 AM (Cierre)' : `${parseInt(hParts[0], 10)}:00`,
-              corridas: 1,
-              pasajeros: pasx
-            };
-          }
-
-          if (!hourlyByDayMap[hourKey]) {
-            hourlyByDayMap[hourKey] = { Lunes: 0, Martes: 0, Miércoles: 0, Jueves: 0, Viernes: 0, Sábado: 0, Domingo: 0 };
-          }
-          hourlyByDayMap[hourKey][dayName] = (hourlyByDayMap[hourKey][dayName] || 0) + pasx;
-
-          // Agrupar por Día de la Semana
-          if (daysMap[dayName]) {
-            daysMap[dayName].corridas += 1;
-            daysMap[dayName].pasajeros += pasx;
-          }
-
-          // Agrupar por Semana
-          weeksMap[weekLabel].corridas += 1;
-          weeksMap[weekLabel].pasajeros += pasx;
-
-          // Agrupar por Mes
-          monthsMap[monthName].corridas += 1;
-          monthsMap[monthName].pasajeros += pasx;
-        });
       });
     }
 
-    // Calcular el pico real directamente de lo que sumaron las corridas de la tabla
-    const maxRealPaxHour = Math.max(...defaultHours.map(h => (hoursMap[h] ? hoursMap[h].pasajeros : 0)), 1);
-
-    const hourlyData = defaultHours.map(h => {
-      const raw = hoursMap[h] || { hour: h, label: h, corridas: 0, pasajeros: 0 };
-      const isPeakHour = raw.pasajeros > 0 && raw.pasajeros >= maxRealPaxHour * 0.7;
-
-      return {
-        hour: h,
-        label: raw.label,
-        corridas: raw.corridas,
-        pasajeros: raw.pasajeros,
-        isPeak: isPeakHour,
-      };
+    const effectiveRecords = baseFiltered.filter((rec) => {
+      if (dataSource === 'AMBAS' && rec.source === 'OTP') {
+        const key = `${rec.fecha}__${rec.baseName.toLowerCase().trim()}`;
+        if (trealWithPaxKeys.has(key)) return false;
+      }
+      return true;
     });
 
-    const comparativeHourlyData = defaultHours.map(h => {
-      const numH = parseInt(h.split(':')[0], 10);
-      const ampm = h === '00:00' ? '12 AM (Cierre)' : numH < 12 ? `${numH} AM` : numH === 12 ? `12 PM` : `${numH - 12} PM`;
-      const counts = hourlyByDayMap[h] || { Lunes: 0, Martes: 0, Miércoles: 0, Jueves: 0, Viernes: 0, Sábado: 0, Domingo: 0 };
-      return {
-        hour: h,
-        label: ampm,
-        counts
-      };
+    // 2. Estructuras globales por día de la semana (para tarjetas de Lun-Dom y Heatmap)
+    type HourBucket = {
+      paxSum: number;
+      corridas: number;
+      corridasWithPax: number;
+      capSum: number;
+      frecSum: number;
+      frecCount: number;
+    };
+
+    const makeEmptyBucket = (): HourBucket => ({
+      paxSum: 0,
+      corridas: 0,
+      corridasWithPax: 0,
+      capSum: 0,
+      frecSum: 0,
+      frecCount: 0,
     });
 
-    const weeklyData = daysOrder.map(day => {
-      const raw = daysMap[day] || { day, corridas: 0, pasajeros: 0 };
-      const isStrongDay = raw.pasajeros > 0 && raw.pasajeros >= Math.max(...daysOrder.map(d => daysMap[d]?.pasajeros || 0), 1) * 0.8;
-      const distinctDaysCount = Math.max(1, dayDatesMap[day]?.size || 1);
-      const promedioPaxPorDia = Math.round(raw.pasajeros / distinctDaysCount);
-      const promedioCorridasPorDia = Math.round(raw.corridas / distinctDaysCount);
+    const dayDatesMap: Record<string, Set<string>> = {};
+    const dayTotals: Record<string, HourBucket> = {};
+    const heatmapData: Record<string, Record<string, HourBucket>> = {};
 
-      return {
-        day,
-        corridas: raw.corridas,
-        pasajeros: raw.pasajeros,
-        promedioPaxPorDia,
-        promedioCorridasPorDia,
-        diasMuestreados: dayDatesMap[day]?.size || 0,
-        status: isStrongDay ? 'Día Fuerte (Pico)' : day === 'Sábado' || day === 'Domingo' ? 'Fin de Semana' : 'Día Regular',
-        color: isStrongDay ? '#10b981' : day === 'Sábado' || day === 'Domingo' ? '#f59e0b' : '#0088ff',
-      };
-    });
-
-    const weeksTrendData = Object.values(weeksMap);
-    const monthsTrendData = Object.values(monthsMap);
-
-    // Calcular máximos para porcentajes
-    const maxHourlyPasajeros = Math.max(...hourlyData.map(d => d.pasajeros), 1);
-    const maxWeeklyPasajeros = Math.max(...weeklyData.map(d => d.pasajeros), 1);
-    const maxWeeksTrendPasajeros = Math.max(...weeksTrendData.map(w => w.pasajeros), 1);
-
-    let maxComparativePasajeros = 1;
-    comparativeHourlyData.forEach(ch => {
-      Object.values(ch.counts).forEach(val => {
-        if (val > maxComparativePasajeros) maxComparativePasajeros = val;
+    DAYS_ORDER.forEach((day) => {
+      dayDatesMap[day] = new Set();
+      dayTotals[day] = makeEmptyBucket();
+      heatmapData[day] = {};
+      HOURS_LIST.forEach((h) => {
+        heatmapData[day][h] = makeEmptyBucket();
       });
     });
 
-    // Identificar Hora Pico Calculada y Día Pico Calculado
-    const peakHourObj = [...hourlyData].sort((a,b) => b.pasajeros - a.pasajeros)[0];
-    const peakDayObj = [...weeklyData].sort((a,b) => b.pasajeros - a.pasajeros)[0];
+    // Estructuras filtradas también por `selectedDay` (para gráfica horaria, KPIs y turnos dinámicos de 15/20/30 min)
+    const slotMeta = getSlotMeta(slotInterval);
+    const activeDatesSet = new Set<string>();
+    const hourlyBuckets: Record<string, HourBucket> = {};
+    const slot20Buckets: Record<string, HourBucket> = {};
+    const slot20DatePaxMap: Record<string, Record<string, number>> = {};
 
-    const sumCorridas = hourlyData.reduce((acc, curr) => acc + curr.corridas, 0);
-    const sumPasajeros = hourlyData.reduce((acc, curr) => acc + curr.pasajeros, 0);
-    const promedioFrecuenciaMin = countFrecEntries > 0 ? Math.round(totalFrecMinutes / countFrecEntries) : 15;
+    HOURS_LIST.forEach((h) => {
+      hourlyBuckets[h] = makeEmptyBucket();
+      slotMeta.indices.forEach((sIdx) => {
+        const key = `${h}__${sIdx}`;
+        slot20Buckets[key] = makeEmptyBucket();
+        slot20DatePaxMap[key] = {};
+      });
+    });
+
+    let shiftMananaPax = 0; // 04:00 - 11:59
+    let shiftTardePax = 0;  // 12:00 - 17:59
+    let shiftNochePax = 0;  // 18:00 - 00:59
+
+    effectiveRecords.forEach((rec) => {
+      const dayName = getDayNameFromISO(rec.fecha);
+      const validRows = rec.rows.filter((r) => r && !r.isGhost && parseTimeMinutes(r.horario) !== null);
+      if (validRows.length === 0) return;
+
+      dayDatesMap[dayName].add(rec.fecha);
+      const matchesDayFilter = selectedDay === 'TODOS' || selectedDay === dayName;
+      if (matchesDayFilter) {
+        activeDatesSet.add(rec.fecha);
+      }
+
+      validRows.forEach((row) => {
+        const parsedTime = parseTimeMinutes(row.horario);
+        if (!parsedTime) return;
+
+        const hourKey = `${String(parsedTime.h).padStart(2, '0')}:00`;
+        const slotIdx = Math.floor(parsedTime.m / slotInterval);
+        const slotKey = `${hourKey}__${slotIdx}`;
+
+        const paxVal = parsePax(row);
+        const paxNum = paxVal ?? 0;
+
+        const ecoClean = String(row.eco || '').replace(/[^0-9]/g, '');
+        const capVal = (ecoClean && unidadesCapMap[ecoClean]) ? unidadesCapMap[ecoClean] : 19;
+
+        const frecNum = parseInt(String(row.frec || '').replace(/[^0-9]/g, ''), 10);
+        const validFrec = !isNaN(frecNum) && frecNum > 0 && frecNum <= 120 ? frecNum : null;
+
+        // Acumular por Día (siempre para los 7 días y el Heatmap)
+        const dTot = dayTotals[dayName];
+        dTot.corridas += 1;
+        dTot.paxSum += paxNum;
+        if (paxVal !== null) {
+          dTot.corridasWithPax += 1;
+          dTot.capSum += capVal;
+        }
+        if (validFrec !== null) {
+          dTot.frecSum += validFrec;
+          dTot.frecCount += 1;
+        }
+
+        if (heatmapData[dayName][hourKey]) {
+          const hm = heatmapData[dayName][hourKey];
+          hm.corridas += 1;
+          hm.paxSum += paxNum;
+          if (paxVal !== null) {
+            hm.corridasWithPax += 1;
+            hm.capSum += capVal;
+          }
+          if (validFrec !== null) {
+            hm.frecSum += validFrec;
+            hm.frecCount += 1;
+          }
+        }
+
+        // Acumular en vistas del filtro de día activo
+        if (matchesDayFilter) {
+          if (hourlyBuckets[hourKey]) {
+            const hb = hourlyBuckets[hourKey];
+            hb.corridas += 1;
+            hb.paxSum += paxNum;
+            if (paxVal !== null) {
+              hb.corridasWithPax += 1;
+              hb.capSum += capVal;
+            }
+            if (validFrec !== null) {
+              hb.frecSum += validFrec;
+              hb.frecCount += 1;
+            }
+          }
+
+          if (slot20Buckets[slotKey]) {
+            const sb = slot20Buckets[slotKey];
+            sb.corridas += 1;
+            sb.paxSum += paxNum;
+            if (paxVal !== null) {
+              sb.corridasWithPax += 1;
+              sb.capSum += capVal;
+            }
+            if (validFrec !== null) {
+              sb.frecSum += validFrec;
+              sb.frecCount += 1;
+            }
+            slot20DatePaxMap[slotKey][rec.fecha] =
+              (slot20DatePaxMap[slotKey][rec.fecha] || 0) + paxNum;
+          }
+
+          if (parsedTime.h >= 4 && parsedTime.h < 12) shiftMananaPax += paxNum;
+          else if (parsedTime.h >= 12 && parsedTime.h < 18) shiftTardePax += paxNum;
+          else shiftNochePax += paxNum;
+        }
+      });
+    });
+
+    const sampledDaysCount = Math.max(1, activeDatesSet.size);
+    const hasAnyData = activeDatesSet.size > 0;
+
+    // 3. Construir arreglo horario (promedios diarios reales por cada hora)
+    const rawHourly = HOURS_LIST.map((h) => {
+      const b = hourlyBuckets[h];
+      const avgPax = hasAnyData ? Math.round(b.paxSum / sampledDaysCount) : 0;
+      const avgCorridas = hasAnyData ? Number((b.corridas / sampledDaysCount).toFixed(1)) : 0;
+      const paxPerUnit = b.corridasWithPax > 0 ? Math.round(b.paxSum / b.corridasWithPax) : 0;
+      const avgFrec = b.frecCount > 0 ? Math.round(b.frecSum / b.frecCount) : 0;
+      const occupancyPct = b.capSum > 0 ? Math.min(130, Math.round((b.paxSum / b.capSum) * 100)) : 0;
+
+      return {
+        hour: h,
+        shortLabel: formatHourShort(h),
+        rangeLabel: formatHourRange(h),
+        avgPax,
+        totalPax: b.paxSum,
+        avgCorridas,
+        totalCorridas: b.corridas,
+        paxPerUnit,
+        avgFrec,
+        occupancyPct,
+      };
+    });
+
+    const activeHours = rawHourly.filter((h) => h.totalCorridas > 0);
+    const maxHourAvgPax = Math.max(...rawHourly.map((h) => h.avgPax), 1);
+    const activeAvgPaxList = activeHours.filter((h) => h.avgPax > 0).map((h) => h.avgPax);
+    const overallActiveMean =
+      activeAvgPaxList.length > 0
+        ? activeAvgPaxList.reduce((a, b) => a + b, 0) / activeAvgPaxList.length
+        : 0;
+
+    // Clasificar cada hora en PICO / NORMAL / MUERTA / SIN SERVICIO
+    const hourlyAnalytics = rawHourly.map((h) => {
+      let tier: 'pico' | 'normal' | 'muerta' | 'inactiva' = 'inactiva';
+      let recommendation = 'Sin servicio registrado';
+
+      if (h.totalCorridas === 0) {
+        tier = 'inactiva';
+      } else if (h.avgPax >= maxHourAvgPax * 0.72 && h.avgPax > 0) {
+        tier = 'pico';
+        recommendation =
+          h.occupancyPct >= 90
+            ? 'Reforzar con autobús / acortar frecuencia 2-4 min'
+            : 'Mantener frecuencia cerrada (alta demanda)';
+      } else if (h.avgPax <= Math.max(maxHourAvgPax * 0.35, overallActiveMean * 0.55)) {
+        tier = 'muerta';
+        recommendation =
+          h.avgCorridas >= 2
+            ? 'Espaciar salidas (+4 a +6 min) para ahorrar unidades'
+            : 'Mantener guardia mínima (hora valle)';
+      } else {
+        tier = 'normal';
+        recommendation = 'Operación equilibrada según rol estándar';
+      }
+
+      return { ...h, tier, recommendation };
+    });
+
+    const peakHours = hourlyAnalytics
+      .filter((h) => h.tier === 'pico')
+      .sort((a, b) => b.avgPax - a.avgPax);
+
+    const deadHours = hourlyAnalytics
+      .filter((h) => h.tier === 'muerta')
+      .sort((a, b) => a.avgPax - b.avgPax);
+
+    // 4. Turnos por cada hora (15 / 20 / 30 minutos) — Análisis para Unidades de 30 a 36 lugares
+    type BusTier = 'lleno36' | 'lleno30' | 'parcial' | 'chica' | 'inactiva';
+    type Slot20Metric = {
+      key: string;
+      hour: string;
+      slotIdx: number;
+      label: string;
+      shortSlot: string;
+      mark: string;
+      avgPax: number;
+      maxDayPax: number;
+      avgCorridas: number;
+      totalCorridas: number;
+      paxPerUnit: number;
+      occupancyPct: number;
+      fillPct30: number;
+      fillPct36: number;
+      daysMet30: number;
+      daysMet36: number;
+      reliability30Pct: number;
+      reliability36Pct: number;
+      busesRecommended: number;
+      busTier: BusTier;
+      tierLabel: string;
+    };
+
+    const all20MinSlots: Slot20Metric[] = [];
+    const hourly20MinRows = HOURS_LIST.map((h) => {
+      const hourRow = hourlyAnalytics.find((x) => x.hour === h)!;
+      const slots: Slot20Metric[] = slotMeta.indices.map((slotIdx) => {
+        const key = `${h}__${slotIdx}`;
+        const b = slot20Buckets[key];
+        const avgPax = hasAnyData ? Math.round(b.paxSum / sampledDaysCount) : 0;
+        const avgCorridas = hasAnyData ? Number((b.corridas / sampledDaysCount).toFixed(1)) : 0;
+        const paxPerUnit = b.corridasWithPax > 0 ? Math.round(b.paxSum / b.corridasWithPax) : 0;
+        const occupancyPct = b.capSum > 0 ? Math.min(130, Math.round((b.paxSum / b.capSum) * 100)) : 0;
+
+        const dailyTotals = Object.values(slot20DatePaxMap[key] || {});
+        const maxDayPax = dailyTotals.length > 0 ? Math.max(...dailyTotals) : 0;
+        const daysMet30 = dailyTotals.filter((p) => p >= 30).length;
+        const daysMet36 = dailyTotals.filter((p) => p >= 36).length;
+        const reliability30Pct = hasAnyData ? Math.round((daysMet30 / sampledDaysCount) * 100) : 0;
+        const reliability36Pct = hasAnyData ? Math.round((daysMet36 / sampledDaysCount) * 100) : 0;
+
+        const fillPct30 = Math.round((avgPax / 30) * 100);
+        const fillPct36 = Math.round((avgPax / 36) * 100);
+        const busesRecommended = avgPax >= 66 ? Math.floor(avgPax / 33) : avgPax >= 30 ? 1 : 0;
+
+        let busTier: BusTier = 'inactiva';
+        let tierLabel = 'Sin servicio';
+        if (b.corridas === 0) {
+          busTier = 'inactiva';
+          tierLabel = 'Sin servicio';
+        } else if (avgPax >= 36) {
+          busTier = 'lleno36';
+          tierLabel = busesRecommended >= 2 ? `LLENA ${busesRecommended}× 36` : 'LLENA 36 LUG.';
+        } else if (avgPax >= 30) {
+          busTier = 'lleno30';
+          tierLabel = 'LLENA 30-35';
+        } else if (avgPax >= 22) {
+          busTier = 'parcial';
+          tierLabel = 'PARCIAL 22-29';
+        } else {
+          busTier = 'chica';
+          tierLabel = 'SOLO CHICA';
+        }
+
+        const slotMetric: Slot20Metric = {
+          key,
+          hour: h,
+          slotIdx,
+          label: formatSlotRange(h, slotIdx, slotInterval),
+          shortSlot: slotMeta.shortLabels[slotIdx],
+          mark: slotMeta.marks[slotIdx],
+          avgPax,
+          maxDayPax,
+          avgCorridas,
+          totalCorridas: b.corridas,
+          paxPerUnit,
+          occupancyPct,
+          fillPct30,
+          fillPct36,
+          daysMet30,
+          daysMet36,
+          reliability30Pct,
+          reliability36Pct,
+          busesRecommended,
+          busTier,
+          tierLabel,
+        };
+        all20MinSlots.push(slotMetric);
+        return slotMetric;
+      });
+
+      const fullSlots = slots.filter((s) => s.busTier === 'lleno36' || s.busTier === 'lleno30');
+      const partialSlots = slots.filter((s) => s.busTier === 'parcial');
+      const totalBusesInHour = slots.reduce((acc, s) => acc + s.busesRecommended, 0);
+
+      let dispatchPlan = 'Operar solo con unidades chicas (<22 pax/tramo)';
+      if (hourRow.totalCorridas === 0) {
+        dispatchPlan = 'Sin servicio registrado';
+      } else if (slotInterval === 60) {
+        if (fullSlots.length > 0) {
+          dispatchPlan = `Meter ${totalBusesInHour} ${totalBusesInHour === 1 ? 'unidad' : 'unidades'} de 30-36 lug. en esta hora`;
+        } else if (partialSlots.length > 0) {
+          dispatchPlan = 'Posible 1 unidad de 30 lug. consolidando salidas (22-29 pax)';
+        }
+      } else if (fullSlots.length === slotMeta.count) {
+        dispatchPlan = `Hora completa 30-36 lug. (${totalBusesInHour} salidas: ${slotMeta.marks.join(', ')})`;
+      } else if (fullSlots.length > 0) {
+        const marks = fullSlots.map((s) => s.mark).join(', ');
+        dispatchPlan = `Meter ${totalBusesInHour} u. de 30-36 lug. en ${marks}`;
+      } else if (partialSlots.length > 0) {
+        const marks = partialSlots.map((s) => s.mark).join(', ');
+        dispatchPlan = `Posible 30 lug. consolidando en ${marks} (22-29 pax)`;
+      }
+
+      return {
+        hour: h,
+        shortLabel: hourRow.shortLabel,
+        rangeLabel: hourRow.rangeLabel,
+        avgPaxHour: hourRow.avgPax,
+        avgCorridasHour: hourRow.avgCorridas,
+        totalCorridas: hourRow.totalCorridas,
+        tier: hourRow.tier,
+        slots,
+        hasOptimalSlot: fullSlots.length > 0,
+        hasPartialSlot: partialSlots.length > 0,
+        totalBusesInHour,
+        dispatchPlan,
+      };
+    });
+
+    const active20MinSlots = all20MinSlots.filter((s) => s.totalCorridas > 0);
+    const slotsLleno36 = active20MinSlots.filter((s) => s.busTier === 'lleno36');
+    const slotsLleno30 = active20MinSlots.filter((s) => s.busTier === 'lleno30');
+    const slotsParcial = active20MinSlots.filter((s) => s.busTier === 'parcial');
+    const optimal20MinSlots = active20MinSlots.filter(
+      (s) => s.busTier === 'lleno36' || s.busTier === 'lleno30'
+    );
+    const totalBuses30_36PerDay = optimal20MinSlots.reduce((acc, s) => acc + s.busesRecommended, 0);
+
+    const top20MinPeak = [...active20MinSlots]
+      .filter((x) => x.avgPax > 0)
+      .sort((a, b) => b.avgPax - a.avgPax)
+      .slice(0, 6);
+
+    const top20MinDead = [...active20MinSlots]
+      .sort((a, b) => a.avgPax - b.avgPax)
+      .slice(0, 6);
+
+    const bus30_36Metrics = {
+      countLleno36: slotsLleno36.length,
+      countLleno30: slotsLleno30.length,
+      countParcial: slotsParcial.length,
+      totalOptimalSlots: optimal20MinSlots.length,
+      totalBuses30_36PerDay,
+    };
+
+    // 5. Resumen por cada Día de la Semana (Lun - Dom) con su propia Hora Pico y Hora Muerta
+    const dailySummaries = DAYS_ORDER.map((day) => {
+      const countDays = dayDatesMap[day].size;
+      const denom = Math.max(1, countDays);
+      const tot = dayTotals[day];
+      const avgPaxDay = countDays > 0 ? Math.round(tot.paxSum / denom) : 0;
+      const avgCorridasDay = countDays > 0 ? Math.round(tot.corridas / denom) : 0;
+      const paxPerUnit = tot.corridasWithPax > 0 ? Math.round(tot.paxSum / tot.corridasWithPax) : 0;
+      const avgFrec = tot.frecCount > 0 ? Math.round(tot.frecSum / tot.frecCount) : 0;
+      const occupancyPct = tot.capSum > 0 ? Math.min(130, Math.round((tot.paxSum / tot.capSum) * 100)) : 0;
+
+      // Encontrar hora pico y hora muerta específicas de este día
+      const dayHours = HOURS_LIST.map((h) => ({
+        hour: h,
+        shortLabel: formatHourShort(h),
+        avgPax: countDays > 0 ? Math.round(heatmapData[day][h].paxSum / denom) : 0,
+        corridas: heatmapData[day][h].corridas,
+      }));
+      const activeDayHours = dayHours.filter((h) => h.corridas > 0);
+      const peakH = [...activeDayHours].sort((a, b) => b.avgPax - a.avgPax)[0] || null;
+      const deadH = [...activeDayHours].sort((a, b) => a.avgPax - b.avgPax)[0] || null;
+
+      return {
+        day,
+        shortDay: SHORT_DAYS[day],
+        color: DAY_COLORS[day],
+        sampledDays: countDays,
+        avgPaxDay,
+        avgCorridasDay,
+        paxPerUnit,
+        avgFrec,
+        occupancyPct,
+        peakHour: peakH,
+        deadHour: deadH,
+      };
+    });
+
+    const strongestDay = [...dailySummaries].sort((a, b) => b.avgPaxDay - a.avgPaxDay)[0] || null;
+    const slowestDay =
+      [...dailySummaries].filter((d) => d.sampledDays > 0).sort((a, b) => a.avgPaxDay - b.avgPaxDay)[0] || null;
+
+    // 6. Heatmap matriz (7 días × horas con promedios diarios reales)
+    let heatmapMax = 1;
+    const heatmapMatrix = DAYS_ORDER.map((day) => {
+      const countDays = Math.max(1, dayDatesMap[day].size);
+      const cells = HOURS_LIST.map((h) => {
+        const b = heatmapData[day][h];
+        const avgPax = dayDatesMap[day].size > 0 ? Math.round(b.paxSum / countDays) : 0;
+        const avgCorridas = dayDatesMap[day].size > 0 ? Number((b.corridas / countDays).toFixed(1)) : 0;
+        if (avgPax > heatmapMax) heatmapMax = avgPax;
+        return { hour: h, avgPax, avgCorridas, hasData: b.corridas > 0 };
+      });
+      return { day, shortDay: SHORT_DAYS[day], sampledDays: dayDatesMap[day].size, cells };
+    });
+
+    // 7. KPIs Globales del filtro activo
+    const totalPaxFiltered = hourlyAnalytics.reduce((acc, h) => acc + h.totalPax, 0);
+    const totalCorridasFiltered = hourlyAnalytics.reduce((acc, h) => acc + h.totalCorridas, 0);
+    const avgPaxPerDay = hasAnyData ? Math.round(totalPaxFiltered / sampledDaysCount) : 0;
+    const avgCorridasPerDay = hasAnyData ? Math.round(totalCorridasFiltered / sampledDaysCount) : 0;
+
+    let totalCapFiltered = 0;
+    let totalWithPaxFiltered = 0;
+    let totalFrecSum = 0;
+    let totalFrecCount = 0;
+    HOURS_LIST.forEach((h) => {
+      totalCapFiltered += hourlyBuckets[h].capSum;
+      totalWithPaxFiltered += hourlyBuckets[h].corridasWithPax;
+      totalFrecSum += hourlyBuckets[h].frecSum;
+      totalFrecCount += hourlyBuckets[h].frecCount;
+    });
+
+    const avgPaxPerUnit = totalWithPaxFiltered > 0 ? Math.round(totalPaxFiltered / totalWithPaxFiltered) : 0;
+    const avgOccupancyPct = totalCapFiltered > 0 ? Math.min(130, Math.round((totalPaxFiltered / totalCapFiltered) * 100)) : 0;
+    const avgFrecMin = totalFrecCount > 0 ? Math.round(totalFrecSum / totalFrecCount) : 0;
+
+    const peakFrecList = peakHours.filter((h) => h.avgFrec > 0);
+    const peakAvgFrec =
+      peakFrecList.length > 0
+        ? Math.round(peakFrecList.reduce((a, b) => a + b.avgFrec, 0) / peakFrecList.length)
+        : avgFrecMin;
+
+    const deadFrecList = deadHours.filter((h) => h.avgFrec > 0);
+    const deadAvgFrec =
+      deadFrecList.length > 0
+        ? Math.round(deadFrecList.reduce((a, b) => a + b.avgFrec, 0) / deadFrecList.length)
+        : avgFrecMin;
+
+    const totalShiftPax = Math.max(1, shiftMananaPax + shiftTardePax + shiftNochePax);
+    const shiftBreakdown = {
+      manana: {
+        avgPax: hasAnyData ? Math.round(shiftMananaPax / sampledDaysCount) : 0,
+        pct: Math.round((shiftMananaPax / totalShiftPax) * 100),
+      },
+      tarde: {
+        avgPax: hasAnyData ? Math.round(shiftTardePax / sampledDaysCount) : 0,
+        pct: Math.round((shiftTardePax / totalShiftPax) * 100),
+      },
+      noche: {
+        avgPax: hasAnyData ? Math.round(shiftNochePax / sampledDaysCount) : 0,
+        pct: Math.round((shiftNochePax / totalShiftPax) * 100),
+      },
+    };
 
     return {
-      hourlyData,
-      comparativeHourlyData,
-      maxComparativePasajeros,
-      weeklyData,
-      weeksTrendData,
-      monthsTrendData,
-      maxHourlyPasajeros,
-      maxWeeklyPasajeros,
-      maxWeeksTrendPasajeros,
-      peakHourObj,
-      peakDayObj,
-      sumCorridas,
-      sumPasajeros,
-      promedioPasajerosPorSalida: Math.round(sumPasajeros / Math.max(1, sumCorridas)),
-      promedioFrecuenciaMin,
-      totalHojasAnalizadas: filteredRoles.length,
+      hasAnyData,
+      sampledDaysCount: activeDatesSet.size,
+      tablesAnalyzed: effectiveRecords.length,
+      totalPaxFiltered,
+      totalCorridasFiltered,
+      avgPaxPerDay,
+      avgCorridasPerDay,
+      avgPaxPerUnit,
+      avgOccupancyPct,
+      avgFrecMin,
+      peakAvgFrec,
+      deadAvgFrec,
+      maxHourAvgPax,
+      hourlyAnalytics,
+      slotMeta,
+      hourly20MinRows,
+      optimal20MinSlots,
+      bus30_36Metrics,
+      peakHours,
+      deadHours,
+      top20MinPeak,
+      top20MinDead,
+      dailySummaries,
+      strongestDay,
+      slowestDay,
+      heatmapMatrix,
+      heatmapMax,
+      shiftBreakdown,
     };
-  }, [rawRoles, selectedBase, selectedOtpId, fechaInicio, fechaFin]);
+  }, [allRecords, unidadesCapMap, dataSource, selectedBase, selectedDay, fechaInicio, fechaFin, slotInterval]);
+
+  const topPeakLabel =
+    logistics.peakHours.length > 0
+      ? logistics.peakHours
+          .slice(0, 2)
+          .map((h) => h.shortLabel)
+          .join(' y ')
+      : 'Sin datos';
+
+  const topDeadLabel =
+    logistics.deadHours.length > 0
+      ? logistics.deadHours
+          .slice(0, 2)
+          .map((h) => h.shortLabel)
+          .join(' y ')
+      : 'Sin datos';
+
+  const intervalLabel = slotInterval === 60 ? '1 hora' : `${slotInterval} min`;
+  const intervalShort = slotInterval === 60 ? '1h' : `${slotInterval}m`;
+
+  const renderSlot20Matrix = (compact = false) => {
+    const filteredRows = logistics.hourly20MinRows.filter((row) => {
+      if (row.totalCorridas === 0) return false;
+      if (slot20Filter === 'optimos30') return row.hasOptimalSlot;
+      if (slot20Filter === 'parciales22') return row.hasOptimalSlot || row.hasPartialSlot;
+      return true;
+    });
+
+    const colMinWidth =
+      slotInterval === 15 ? 162 : slotInterval === 20 ? 185 : slotInterval === 30 ? 240 : 320;
+
+    return (
+      <div className="chart-panel" style={{ marginTop: compact ? '1.5rem' : 0 }}>
+        <div className="chart-header" style={{ marginBottom: '1rem' }}>
+          <div>
+            <h3>
+              <Bus size={20} color="#a855f7" />
+              Lapsos de {intervalLabel} por Hora — Puntos para Unidades de 30 a 36 Lugares ({selectedDay === 'TODOS' ? 'Todos los Días' : selectedDay} · {selectedBase})
+            </h3>
+            <p>
+              {slotInterval === 60 ? (
+                <>
+                  Evaluación por <strong>hora completa (60 min)</strong> para estimar cuántas unidades de 30–36 lugares se llenan en cada hora operativa.
+                </>
+              ) : (
+                <>
+                  Cada hora se divide en <strong>{logistics.slotMeta.count} bloques de {slotInterval} min</strong> (
+                  {logistics.slotMeta.shortLabels.map((lbl, idx) => (
+                    <span key={lbl}>
+                      <code>{lbl}</code>
+                      {idx < logistics.slotMeta.shortLabels.length - 1 ? ', ' : ''}
+                    </span>
+                  ))}
+                  ) para ubicar con precisión dónde se llena una unidad de 30–36 lugares.
+                </>
+              )}
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <div className="stats-time-pills" title="Tamaño de cada lapso por hora">
+              {([15, 20, 30, 60] as const).map((mins) => (
+                <button
+                  key={mins}
+                  onClick={() => setSlotInterval(mins)}
+                  className={`stats-time-btn ${slotInterval === mins ? 'active' : ''}`}
+                >
+                  {mins === 60 ? '1 hora' : `${mins} min`}
+                </button>
+              ))}
+            </div>
+            <div className="stats-time-pills">
+              <button
+                onClick={() => setSlot20Filter('todos')}
+                className={`stats-time-btn ${slot20Filter === 'todos' ? 'active' : ''}`}
+              >
+                Todas las horas
+              </button>
+              <button
+                onClick={() => setSlot20Filter('optimos30')}
+                className={`stats-time-btn ${slot20Filter === 'optimos30' ? 'active' : ''}`}
+              >
+                Solo ≥30 pax
+              </button>
+              <button
+                onClick={() => setSlot20Filter('parciales22')}
+                className={`stats-time-btn ${slot20Filter === 'parciales22' ? 'active' : ''}`}
+              >
+                Incluir 22-29
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {selectedBase === 'TODAS' && (
+          <div className="bus-tip-banner">
+            <AlertTriangle size={16} color="#f59e0b" />
+            <span>
+              Estás viendo <strong>TODAS LAS BASES sumadas</strong>. Selecciona una base específica arriba (<strong>Indios Verdes</strong>, <strong>Lagos 2</strong> o <strong>Nuevos Paseos</strong>) para medir con precisión si se llena una unidad de 30–36 lugares saliendo de una sola terminal.
+            </span>
+          </div>
+        )}
+
+        <div className="bus-legend-row">
+          <div className="legend-item">
+            <div className="legend-dot" style={{ background: '#10b981' }} />
+            <span><strong>Llena 36 lug.</strong> (≥36 pax prom/{intervalShort})</span>
+          </div>
+          <div className="legend-item">
+            <div className="legend-dot" style={{ background: '#06b6d4' }} />
+            <span><strong>Llena 30-35 lug.</strong> (30–35 pax)</span>
+          </div>
+          <div className="legend-item">
+            <div className="legend-dot" style={{ background: '#3b82f6' }} />
+            <span><strong>Parcial 22-29</strong> (73%–97% de 30 lug.)</span>
+          </div>
+          <div className="legend-item">
+            <div className="legend-dot" style={{ background: '#f59e0b' }} />
+            <span><strong>Solo chica</strong> (&lt;22 pax)</span>
+          </div>
+        </div>
+
+        <div className="heatmap-scroll">
+          <table className="slot20-table">
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left', minWidth: 96 }}>Hora</th>
+                {logistics.slotMeta.shortLabels.map((lbl, idx) => (
+                  <th key={lbl} style={{ minWidth: colMinWidth }}>
+                    {slotInterval === 60 ? 'Lapso completo (1 hora)' : `Turno ${idx + 1} (${lbl})`}
+                  </th>
+                ))}
+                <th style={{ textAlign: 'left', minWidth: 205 }}>Decisión Unidad 30–36</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredRows.map((row) => (
+                <tr key={row.hour}>
+                  <td className="slot20-hour-col">
+                    <div className="slot20-hour-main">{row.shortLabel}</div>
+                    <div className="slot20-hour-sub">{row.avgPaxHour} pax/h</div>
+                  </td>
+                  {row.slots.map((slot) => {
+                    const barPct = Math.min(100, Math.round((slot.avgPax / 36) * 100));
+                    return (
+                      <td key={slot.key} className="slot20-td">
+                        <div className={`slot20-card tier-${slot.busTier}`}>
+                          <div className="slot20-card-top">
+                            <span className="slot20-time">{slot.label}</span>
+                            <span className={`slot20-pill pill-${slot.busTier}`}>{slot.tierLabel}</span>
+                          </div>
+                          {slot.busTier === 'inactiva' ? (
+                            <div className="slot20-empty">Sin salidas</div>
+                          ) : (
+                            <>
+                              <div className="slot20-pax-row">
+                                <span className="slot20-pax-num">
+                                  {slot.avgPax} <small>pax</small>
+                                </span>
+                                <span className="slot20-fill-pct">
+                                  {slot.fillPct30}% de 30 · {slot.fillPct36}% de 36
+                                </span>
+                              </div>
+                              <div className="slot20-bar-track">
+                                <div className="slot20-bar-mark30" title="Meta 30 lugares (83%)" />
+                                <div
+                                  className={`slot20-bar-fill fill-${slot.busTier}`}
+                                  style={{ width: `${barPct}%` }}
+                                />
+                              </div>
+                              <div className="slot20-meta">
+                                <span>{slot.avgCorridas} sal/{intervalShort} · máx {slot.maxDayPax}</span>
+                                <span
+                                  className="slot20-rel"
+                                  title={`En ${slot.daysMet30} de ${logistics.sampledDaysCount} días superó 30 pax (${slot.daysMet36} días superó 36 pax)`}
+                                >
+                                  ≥30: <strong>{slot.reliability30Pct}%</strong> días
+                                </span>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    );
+                  })}
+                  <td className="slot20-plan-col">
+                    <div className={`slot20-plan-text ${row.hasOptimalSlot ? 'optimal' : ''}`}>
+                      {row.hasOptimalSlot && <CheckCircle2 size={14} color="#10b981" style={{ flexShrink: 0, marginTop: 2 }} />}
+                      <span>{row.dispatchPlan}</span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {filteredRows.length === 0 && (
+                <tr>
+                  <td colSpan={logistics.slotMeta.count + 2} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No hay lapsos de {intervalLabel} que cumplan este filtro en el periodo seleccionado.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="stats-container animate-fade-in">
-      {/* Header Futurista Saturno V con Selección de Base primero */}
+      {/* CABECERA Y FILTROS OPERATIVOS */}
       <div className="stats-header">
         <div className="stats-title-group">
           <div className="stats-icon-badge">
@@ -316,766 +1030,880 @@ export function Estadisticas() {
           </div>
           <div>
             <h1 className="page-title title-gradient" style={{ margin: 0 }}>
-              Inteligencia y Análisis de Afluencia
+              Centro Logístico de Estadísticas
             </h1>
             <p className="page-subtitle" style={{ margin: 0, marginTop: '4px' }}>
-              Cerebro Analítico Saturno V — Desglose de Pasajeros y Salidas por Base y Horario
+              Promedios reales por día, horas pico, horas muertas y ventanas exactas de mayor afluencia ({logistics.sampledDaysCount} días · {logistics.tablesAnalyzed} hojas analizadas)
             </p>
           </div>
         </div>
 
-        {/* Controles de Agrupación: Primero por Base, luego por Horario/Día/Mes */}
-        <div className="stats-controls" style={{ flexWrap: 'wrap', gap: '10px' }}>
-          <div className="stats-select-box" style={{ borderColor: 'var(--primary)', boxShadow: '0 0 12px var(--primary-glow)' }}>
-            <MapPin size={16} color="var(--primary)" />
-            <span>Base Operativa:</span>
-            <select
-              value={selectedBase}
-              onChange={e => setSelectedBase(e.target.value)}
-            >
-              <option value="TODAS">TODAS LAS BASES</option>
-              <option value="NUEVOS PASEOS">NUEVOS PASEOS</option>
-              <option value="LAGOS 2">LAGOS 2</option>
-              <option value="INDIOS VERDES">INDIOS VERDES</option>
-            </select>
-          </div>
-
+        <div className="stats-controls">
           <div className="stats-select-box" style={{ borderColor: 'var(--primary)' }}>
-            <FileText size={16} color="var(--primary)" />
-            <span>Hoja OTP:</span>
-            <select
-              value={selectedOtpId}
-              onChange={e => setSelectedOtpId(e.target.value)}
-              style={{ maxWidth: '210px' }}
-            >
-              <option value="TODAS">TODAS LAS HOJAS OTP</option>
-              {rawRoles
-                .filter(rol => {
-                  if (selectedBase !== 'TODAS') {
-                    const creator = (rol.creado_por || '').toUpperCase();
-                    const baseId = (rol.plantilla_base_id || '').toUpperCase();
-                    const baseNormalized = selectedBase.toUpperCase();
-                    if (!creator.includes(baseNormalized) && !baseId.includes(baseNormalized)) return false;
-                  }
-                  const fechaRol = rol.fecha || (rol.created_at ? rol.created_at.split('T')[0] : '');
-                  if (fechaInicio && fechaRol && fechaRol < fechaInicio) return false;
-                  if (fechaFin && fechaRol && fechaRol > fechaFin) return false;
-                  return true;
-                })
-                .map(rol => {
-                  const fechaStr = rol.fecha || (rol.created_at ? rol.created_at.split('T')[0] : '');
-                  return (
-                    <option key={rol.id} value={String(rol.id)}>
-                      {fechaStr} — {rol.creado_por || 'Tabla OTP'} ({rol.rows?.length || 0} salidas)
-                    </option>
-                  );
-                })}
+            <MapPin size={15} color="var(--primary)" />
+            <span>Base:</span>
+            <select value={selectedBase} onChange={(e) => setSelectedBase(e.target.value)}>
+              <option value="TODAS">TODAS LAS BASES</option>
+              <option value="INDIOS VERDES">INDIOS VERDES</option>
+              <option value="LAGOS 2">LAGOS 2</option>
+              <option value="NUEVOS PASEOS">NUEVOS PASEOS</option>
             </select>
           </div>
 
-          <div className="stats-select-box" style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px' }}>
-            <Calendar size={16} color="var(--primary)" />
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Desde:</span>
-            <input
-              type="date"
-              value={fechaInicio}
-              onChange={e => setFechaInicio(e.target.value)}
-              style={{ background: 'transparent', border: 'none', color: 'var(--text-main)', fontSize: '0.85rem', outline: 'none' }}
-            />
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Hasta:</span>
-            <input
-              type="date"
-              value={fechaFin}
-              onChange={e => setFechaFin(e.target.value)}
-              style={{ background: 'transparent', border: 'none', color: 'var(--text-main)', fontSize: '0.85rem', outline: 'none' }}
-            />
-            {(fechaInicio || fechaFin) && (
-              <button
-                onClick={() => { setFechaInicio(''); setFechaFin(''); }}
-                style={{ background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '6px', color: '#f87171', cursor: 'pointer', padding: '2px 8px', fontSize: '0.75rem', fontWeight: 600 }}
-                title="Limpiar filtro de fechas"
-              >
-                Limpiar
-              </button>
-            )}
+          <div className="stats-select-box">
+            <Database size={15} color="var(--primary)" />
+            <span>Fuente:</span>
+            <select
+              value={dataSource}
+              onChange={(e) => setDataSource(e.target.value as 'AMBAS' | 'TREAL' | 'OTP')}
+            >
+              <option value="AMBAS">Inteligente (T.REAL + OTP)</option>
+              <option value="TREAL">Solo T.REAL (Checadas)</option>
+              <option value="OTP">Solo Proyección OTP</option>
+            </select>
           </div>
 
           <div className="stats-time-pills">
-            {(['horario', 'dia', 'semana', 'mes'] as const).map((agrup) => (
-              <button
-                key={agrup}
-                onClick={() => setAgrupacion(agrup)}
-                className={`stats-time-btn ${agrupacion === agrup ? 'active' : ''}`}
-              >
-                Por {agrup === 'horario' ? 'Horas Pico' : agrup === 'dia' ? 'Días' : agrup === 'semana' ? 'Semanas' : 'Meses'}
-              </button>
-            ))}
+            <button
+              className={`stats-time-btn ${datePreset === '7d' ? 'active' : ''}`}
+              onClick={() => applyDatePreset('7d')}
+            >
+              7 días
+            </button>
+            <button
+              className={`stats-time-btn ${datePreset === '30d' ? 'active' : ''}`}
+              onClick={() => applyDatePreset('30d')}
+            >
+              30 días
+            </button>
+            <button
+              className={`stats-time-btn ${datePreset === 'all' ? 'active' : ''}`}
+              onClick={() => applyDatePreset('all')}
+            >
+              Histórico
+            </button>
+          </div>
+
+          <div className="stats-select-box" style={{ gap: '6px', padding: '6px 10px' }}>
+            <Calendar size={15} color="var(--primary)" />
+            <input
+              type="date"
+              value={fechaInicio}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setFechaInicio(e.target.value);
+              }}
+              className="stats-date-input"
+            />
+            <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>→</span>
+            <input
+              type="date"
+              value={fechaFin}
+              onChange={(e) => {
+                setDatePreset('custom');
+                setFechaFin(e.target.value);
+              }}
+              className="stats-date-input"
+            />
+          </div>
+
+          <div className="stats-select-box" style={{ borderColor: 'rgba(168, 85, 247, 0.55)' }}>
+            <Clock size={15} color="#a855f7" />
+            <span>Lapsos:</span>
+            <select
+              value={slotInterval}
+              onChange={(e) => setSlotInterval(Number(e.target.value) as SlotInterval)}
+              style={{ color: '#c084fc' }}
+            >
+              <option value={15}>Cada 15 min (4/h)</option>
+              <option value={20}>Cada 20 min (3/h)</option>
+              <option value={30}>Cada 30 min (2/h)</option>
+              <option value={60}>Lapsos de 1 hora (1/h)</option>
+            </select>
           </div>
 
           <button
-            onClick={fetchRealAnalyticsData}
+            onClick={fetchAllLogisticsData}
             className="stats-select-box"
-            style={{ padding: '8px 12px', cursor: 'pointer' }}
-            title="Sincronizar y recalcular datos de tablas OTP"
+            style={{ cursor: 'pointer', padding: '8px 12px' }}
+            title="Actualizar datos desde Supabase"
           >
             <RefreshCw size={16} color="var(--primary)" className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
 
-      {/* Navegación de Sub-Pestañas */}
-      <div className="stats-tabs">
-        <button
-          onClick={() => setActiveTab('analisis_servicio')}
-          className={`stats-tab-btn ${activeTab === 'analisis_servicio' ? 'active' : ''}`}
-        >
-          <BarChart3 size={18} />
-          <span>Afluencia de Pasajeros y Horas Pico OTP</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('rendimiento_eco')}
-          className={`stats-tab-btn ${activeTab === 'rendimiento_eco' ? 'active' : ''}`}
-        >
-          <Layers size={18} />
-          <span>Plantillas y Cumplimiento de Base</span>
-        </button>
-      </div>
-
-      {/* Estatus del Cerebro de Análisis dual (Tablas OTP leídas vs Tiempo Real) */}
-      <div className="stats-dual-banner">
-        <div className="dual-card active-otp">
-          <div className="dual-badge badge-otp">
-            <CheckCircle2 size={14} />
-            <span>Lectura de Tablas OTP (Horarios y Pasajeros)</span>
-          </div>
-          <h3>Base Seleccionada: {selectedBase}</h3>
-          <p>
-            Agrupación automática calculada a partir de los horarios de salida y el aforo de pasajeros en las tablas de rol guardadas.
-          </p>
+      {/* BARRA RÁPIDA DE DÍA DE LA SEMANA + SUB-VISTAS */}
+      <div className="logistics-subbar">
+        <div className="day-filter-bar">
+          <button
+            className={`day-chip ${selectedDay === 'TODOS' ? 'active' : ''}`}
+            onClick={() => setSelectedDay('TODOS')}
+          >
+            Todos los Días
+          </button>
+          {DAYS_ORDER.map((day) => {
+            const summary = logistics.dailySummaries.find((d) => d.day === day);
+            return (
+              <button
+                key={day}
+                className={`day-chip ${selectedDay === day ? 'active' : ''}`}
+                onClick={() => setSelectedDay(day)}
+                style={
+                  selectedDay === day
+                    ? { background: DAY_COLORS[day], borderColor: DAY_COLORS[day], color: '#fff' }
+                    : undefined
+                }
+              >
+                <span>{SHORT_DAYS[day]}</span>
+                {summary && summary.sampledDays > 0 && (
+                  <small style={{ opacity: 0.85 }}>({summary.avgPaxDay})</small>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="dual-card realtime">
-          <div className="dual-badge badge-pending">
-            <Clock size={14} />
-            <span>Chequeo en Tiempo Real</span>
-          </div>
-          <h3>Cruce de Realidad Operativa</h3>
-          <p>
-            Al implementar los checadores en piso, este mismo motor contrastará la afluencia proyectada contra la abordada en torniquete.
-          </p>
+        <div className="stats-time-pills">
+          <button
+            onClick={() => setViewMode('resumen')}
+            className={`stats-time-btn ${viewMode === 'resumen' ? 'active' : ''}`}
+          >
+            <BarChart3 size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+            Horas Pico y Muertas
+          </button>
+          <button
+            onClick={() => setViewMode('turnos20')}
+            className={`stats-time-btn ${viewMode === 'turnos20' ? 'active' : ''}`}
+          >
+            <Bus size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+            Lapsos {intervalShort} (30-36)
+          </button>
+          <button
+            onClick={() => setViewMode('heatmap')}
+            className={`stats-time-btn ${viewMode === 'heatmap' ? 'active' : ''}`}
+          >
+            <Grid size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+            Mapa Día × Hora
+          </button>
+          <button
+            onClick={() => setViewMode('tabla')}
+            className={`stats-time-btn ${viewMode === 'tabla' ? 'active' : ''}`}
+          >
+            <TableIcon size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+            Tabla Logística
+          </button>
         </div>
       </div>
 
-      {activeTab === 'analisis_servicio' && (
-        <div>
-          {/* Tarjetas KPI Inteligentes Calculadas por el Cerebro */}
-          <div className="stats-kpi-grid">
-            <div className="stats-kpi-card">
-              <div className="kpi-header">
-                <div>
-                  <div className="kpi-label">Afluencia Proyectada ({selectedBase})</div>
-                  <div className="kpi-value">
-                    {analyticsEngine.sumPasajeros.toLocaleString()}<span className="kpi-unit">pax/día</span>
-                  </div>
-                </div>
-                <div className="kpi-icon-box">
-                  <Users size={22} />
-                </div>
+      {/* KPIs LOGÍSTICOS CONCRETOS */}
+      <div className="stats-kpi-grid">
+        <div className="stats-kpi-card">
+          <div className="kpi-header">
+            <div>
+              <div className="kpi-label">
+                Pasaje Promedio / Día ({selectedDay === 'TODOS' ? 'General' : selectedDay})
               </div>
-              <div className="kpi-footer">
-                <ArrowUpRight size={15} color="#10b981" />
-                <span>Promedio de <strong>{analyticsEngine.promedioPasajerosPorSalida} pax</strong> por salida</span>
+              <div className="kpi-value">
+                {logistics.avgPaxPerDay.toLocaleString()}
+                <span className="kpi-unit">pax/día</span>
               </div>
             </div>
+            <div className="kpi-icon-box">
+              <Users size={22} />
+            </div>
+          </div>
+          <div className="kpi-footer">
+            <span>
+              <strong>{logistics.avgCorridasPerDay}</strong> salidas prom/día · Acumulado:{' '}
+              <strong>{logistics.totalPaxFiltered.toLocaleString()}</strong> pax
+            </span>
+          </div>
+        </div>
 
-            <div className="stats-kpi-card">
-              <div className="kpi-header">
-                <div>
-                  <div className="kpi-label">Hora Pico de Afluencia</div>
-                  <div className="kpi-value" style={{ fontSize: '1.4rem', color: 'var(--primary)' }}>
-                    {analyticsEngine.peakHourObj ? `${analyticsEngine.peakHourObj.label} (${analyticsEngine.peakHourObj.corridas} salidas)` : 'Sin datos'}
-                  </div>
-                </div>
-                <div className="kpi-icon-box">
-                  <Zap size={22} />
-                </div>
-              </div>
-              <div className="kpi-footer">
-                Mayor concentración: <strong>{analyticsEngine.peakHourObj?.label}</strong> ({analyticsEngine.peakHourObj?.pasajeros} pax)
+        <div className="stats-kpi-card">
+          <div className="kpi-header">
+            <div>
+              <div className="kpi-label">Promedio por Unidad y Ocupación</div>
+              <div className="kpi-value" style={{ color: '#06b6d4' }}>
+                {logistics.avgPaxPerUnit}
+                <span className="kpi-unit">pax/unidad</span>
               </div>
             </div>
+            <div className="kpi-icon-box">
+              <Gauge size={22} />
+            </div>
+          </div>
+          <div className="kpi-footer">
+            <span>
+              Ocupación media real: <strong style={{ color: '#10b981' }}>{logistics.avgOccupancyPct}%</strong> de la capacidad de flota
+            </span>
+          </div>
+        </div>
 
-            <div className="stats-kpi-card">
-              <div className="kpi-header">
-                <div>
-                  <div className="kpi-label">Día Pico de Pasajeros</div>
-                  <div className="kpi-value" style={{ fontSize: '1.75rem', color: '#10b981' }}>
-                    {analyticsEngine.peakDayObj?.day}
-                  </div>
-                </div>
-                <div className="kpi-icon-box">
-                  <Calendar size={22} />
-                </div>
-              </div>
-              <div className="kpi-footer">
-                Afluencia máxima de <strong style={{ color: 'var(--text-main)' }}>{analyticsEngine.peakDayObj?.pasajeros.toLocaleString()} pax</strong>
+        <div
+          className="stats-kpi-card kpi-card-bus"
+          onClick={() => setViewMode('turnos20')}
+          style={{ cursor: 'pointer' }}
+          title={`Abrir planeador de lapsos de ${intervalLabel} para unidades de 30 a 36 lugares`}
+        >
+          <div className="kpi-header">
+            <div>
+              <div className="kpi-label">Puntos {intervalLabel} · Bus 30–36 lug.</div>
+              <div className="kpi-value" style={{ color: '#a855f7' }}>
+                {logistics.bus30_36Metrics.totalOptimalSlots}
+                <span className="kpi-unit" style={{ color: '#c084fc' }}>tramos/día</span>
               </div>
             </div>
+            <div className="kpi-icon-box" style={{ color: '#a855f7', background: 'rgba(168,85,247,0.14)' }}>
+              <Bus size={22} />
+            </div>
+          </div>
+          <div className="kpi-footer">
+            <span>
+              <strong style={{ color: '#10b981' }}>{logistics.bus30_36Metrics.countLleno36}</strong> llenan 36 ·{' '}
+              <strong style={{ color: '#06b6d4' }}>{logistics.bus30_36Metrics.countLleno30}</strong> llenan 30-35 ·{' '}
+              <strong>{logistics.bus30_36Metrics.totalBuses30_36PerDay}</strong> salidas/día
+            </span>
+          </div>
+        </div>
 
-            <div className="stats-kpi-card">
-              <div className="kpi-header">
-                <div>
-                  <div className="kpi-label">Salidas Diarias (Corridas)</div>
-                  <div className="kpi-value">
-                    {analyticsEngine.sumCorridas}
-                  </div>
-                </div>
-                <div className="kpi-icon-box">
-                  <TrendingUp size={22} />
-                </div>
-              </div>
-              <div className="kpi-footer">
-                Frecuencia dinámica cada 6' a 12'
+        <div className="stats-kpi-card kpi-card-peak">
+          <div className="kpi-header">
+            <div>
+              <div className="kpi-label">Horas Pico (Más Gente)</div>
+              <div className="kpi-value" style={{ fontSize: '1.55rem', color: '#10b981' }}>
+                {topPeakLabel}
               </div>
             </div>
+            <div className="kpi-icon-box" style={{ color: '#10b981', background: 'rgba(16,185,129,0.14)' }}>
+              <Flame size={22} />
+            </div>
+          </div>
+          <div className="kpi-footer">
+            {logistics.peakHours[0] ? (
+              <span>
+                Máximo: <strong>{logistics.peakHours[0].avgPax} pax/h</strong> ({logistics.peakHours[0].avgCorridas} salidas/h · frec. {logistics.peakAvgFrec}m)
+              </span>
+            ) : (
+              <span>Sin afluencia registrada en el periodo</span>
+            )}
+          </div>
+        </div>
 
-            <div className="stats-kpi-card">
-              <div className="kpi-header">
-                <div>
-                  <div className="kpi-label">Frecuencia Promedio</div>
-                  <div className="kpi-value" style={{ color: '#06b6d4' }}>
-                    {analyticsEngine.promedioFrecuenciaMin}<span className="kpi-unit">minutos</span>
-                  </div>
+        <div className="stats-kpi-card kpi-card-dead">
+          <div className="kpi-header">
+            <div>
+              <div className="kpi-label">Horas Muertas (Menor Demanda)</div>
+              <div className="kpi-value" style={{ fontSize: '1.55rem', color: '#f59e0b' }}>
+                {topDeadLabel}
+              </div>
+            </div>
+            <div className="kpi-icon-box" style={{ color: '#f59e0b', background: 'rgba(245,158,11,0.14)' }}>
+              <Moon size={22} />
+            </div>
+          </div>
+          <div className="kpi-footer">
+            {logistics.deadHours[0] ? (
+              <span>
+                Mínimo activo: <strong>{logistics.deadHours[0].avgPax} pax/h</strong> ({logistics.deadHours[0].avgCorridas} salidas/h · frec. {logistics.deadAvgFrec}m)
+              </span>
+            ) : (
+              <span>Sin horas valle detectadas</span>
+            )}
+          </div>
+        </div>
+
+        <div className="stats-kpi-card">
+          <div className="kpi-header">
+            <div>
+              <div className="kpi-label">Reparto por Turno del Día</div>
+              <div className="shift-mini-bars">
+                <div className="shift-pill">
+                  <Sun size={13} color="#f59e0b" />
+                  <span>AM</span>
+                  <strong>{logistics.shiftBreakdown.manana.pct}%</strong>
                 </div>
-                <div className="kpi-icon-box">
-                  <Clock size={22} />
+                <div className="shift-pill">
+                  <Sunset size={13} color="#f97316" />
+                  <span>PM</span>
+                  <strong>{logistics.shiftBreakdown.tarde.pct}%</strong>
+                </div>
+                <div className="shift-pill">
+                  <Moon size={13} color="#818cf8" />
+                  <span>Noc</span>
+                  <strong>{logistics.shiftBreakdown.noche.pct}%</strong>
                 </div>
               </div>
-              <div className="kpi-footer">
-                Intervalo medio entre salidas en tablas OTP
+            </div>
+            <div className="kpi-icon-box">
+              <Clock size={22} />
+            </div>
+          </div>
+          <div className="kpi-footer">
+            <span>
+              Frecuencia media global: <strong>{logistics.avgFrecMin || '--'} min</strong> entre salidas
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* =====================================================================
+          VISTA 1: RESUMEN POR DÍA + GRÁFICO HORARIO + VENTANAS DE 30 MINUTOS
+         ===================================================================== */}
+      {viewMode === 'resumen' && (
+        <>
+          {/* TARJETAS COMPARATIVAS POR DÍA DE LA SEMANA (CLICABLES) */}
+          <div className="chart-panel">
+            <div className="chart-header" style={{ marginBottom: '1.1rem' }}>
+              <div>
+                <h3>
+                  <Calendar size={19} color="var(--primary)" />
+                  Comportamiento Logístico por Día de la Semana ({selectedBase})
+                </h3>
+                <p>
+                  Haz clic en cualquier día para aislar sus horas pico, horas muertas y lapsos de {intervalLabel} para unidades de 30–36 lugares.
+                </p>
               </div>
+              {selectedDay !== 'TODOS' && (
+                <button
+                  className="stats-time-btn active"
+                  onClick={() => setSelectedDay('TODOS')}
+                >
+                  Ver Todos los Días
+                </button>
+              )}
+            </div>
+
+            <div className="days-summary-grid">
+              {logistics.dailySummaries.map((d) => {
+                const isSelected = selectedDay === d.day;
+                const isStrongest = logistics.strongestDay?.day === d.day && d.avgPaxDay > 0;
+                const isSlowest = logistics.slowestDay?.day === d.day && d.sampledDays > 0 && d.day !== logistics.strongestDay?.day;
+
+                return (
+                  <button
+                    key={d.day}
+                    type="button"
+                    onClick={() => setSelectedDay(isSelected ? 'TODOS' : d.day)}
+                    className={`day-summary-card ${isSelected ? 'selected' : ''}`}
+                    style={{
+                      borderColor: isSelected ? d.color : isStrongest ? '#10b981' : undefined,
+                    }}
+                  >
+                    <div className="day-card-top">
+                      <span style={{ fontWeight: 800, color: d.color }}>{d.day}</span>
+                      {isStrongest && <span className="mini-tag tag-peak">MÁS FUERTE</span>}
+                      {isSlowest && <span className="mini-tag tag-dead">MÁS BAJO</span>}
+                    </div>
+
+                    <div className="day-card-main">
+                      {d.avgPaxDay.toLocaleString()}
+                      <span>pax/día</span>
+                    </div>
+
+                    <div className="day-card-meta">
+                      <span>{d.avgCorridasDay} salidas/día</span>
+                      <span>{d.paxPerUnit} pax/u · {d.occupancyPct}%</span>
+                    </div>
+
+                    <div className="day-card-peaks">
+                      <div className="day-peak-line">
+                        <Flame size={12} color="#10b981" />
+                        <span>Pico: <strong>{d.peakHour ? `${d.peakHour.shortLabel} (${d.peakHour.avgPax})` : '--'}</strong></span>
+                      </div>
+                      <div className="day-peak-line">
+                        <Moon size={12} color="#f59e0b" />
+                        <span>Muerta: <strong>{d.deadHour ? `${d.deadHour.shortLabel} (${d.deadHour.avgPax})` : '--'}</strong></span>
+                      </div>
+                    </div>
+                    <div className="day-card-sample">Muestra: {d.sampledDays} {d.sampledDays === 1 ? 'día' : 'días'}</div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* PANEL DE PROMEDIOS REALES POR DÍA DE LA SEMANA */}
-          <div className="chart-panel" style={{ marginTop: '1.5rem', marginBottom: '1.5rem' }}>
+          {/* GRÁFICO DE BARRAS POR HORA DEL DÍA (PICO vs NORMAL vs MUERTA) */}
+          <div className="chart-panel">
             <div className="chart-header">
               <div>
                 <h3>
-                  <Activity size={20} color="var(--primary)" />
-                  Promedio de Pasajeros Totales por Día de la Semana ({selectedBase})
+                  <Zap size={20} color="var(--primary)" />
+                  Curva Horaria de Pasaje Promedio ({selectedDay === 'TODOS' ? 'Todos los Días' : selectedDay} · {selectedBase})
                 </h3>
                 <p>
-                  Cálculo de cuántos pasajeros y salidas llegan en promedio cada día (ej. los viernes respecto a los demás días) a partir del muestreo real de hojas OTP.
+                  Pasajeros promedio por cada hora del día. Identifica de inmediato cuándo reforzar salidas y cuándo espaciar unidades.
                 </p>
+              </div>
+              <div className="legend-box">
+                <div className="legend-item">
+                  <div className="legend-dot" style={{ background: 'linear-gradient(135deg, #10b981, #06b6d4)' }} />
+                  <span>Hora Pico (≥72% máx)</span>
+                </div>
+                <div className="legend-item">
+                  <div className="legend-dot" style={{ background: '#3b82f6' }} />
+                  <span>Demanda Normal</span>
+                </div>
+                <div className="legend-item">
+                  <div className="legend-dot" style={{ background: '#f59e0b' }} />
+                  <span>Hora Muerta / Baja</span>
+                </div>
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px', marginTop: '1rem' }}>
-              {analyticsEngine.weeklyData.map((d, idx) => {
-                const isPeak = d.day === analyticsEngine.peakDayObj?.day;
+            <div className="bar-chart-container">
+              {logistics.hourlyAnalytics.map((h) => {
+                const heightPct =
+                  h.avgPax > 0 ? Math.max(8, Math.round((h.avgPax / logistics.maxHourAvgPax) * 100)) : 3;
                 return (
-                  <div
-                    key={idx}
-                    style={{
-                      background: isPeak ? 'rgba(16, 185, 129, 0.12)' : 'var(--surface-color)',
-                      border: `1px solid ${isPeak ? '#10b981' : 'var(--border)'}`,
-                      borderRadius: '12px',
-                      padding: '12px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '4px',
-                      boxShadow: isPeak ? '0 0 12px rgba(16, 185, 129, 0.25)' : 'none',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.82rem', fontWeight: 700, color: d.color || 'var(--text-main)' }}>
-                        {d.day}
-                      </span>
-                      {isPeak && (
-                        <span style={{ fontSize: '0.65rem', background: '#10b981', color: '#000', padding: '1px 6px', borderRadius: '10px', fontWeight: 800 }}>
-                          PICO
-                        </span>
-                      )}
+                  <div key={h.hour} className="bar-column">
+                    <div className="bar-tooltip">
+                      <strong>{h.rangeLabel}</strong>
+                      <div>{h.avgPax} pax prom/día ({h.avgCorridas} salidas)</div>
+                      <div>{h.paxPerUnit} pax/unidad · Ocupación {h.occupancyPct}%</div>
+                      {h.avgFrec > 0 && <div>Frecuencia prom: {h.avgFrec} min</div>}
                     </div>
 
-                    <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-main)' }}>
-                      {d.promedioPaxPorDia.toLocaleString()}{' '}
-                      <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-muted)' }}>pax prom.</span>
+                    <span className="bar-top-val">{h.avgPax > 0 ? h.avgPax : ''}</span>
+                    <div className="bar-track">
+                      <div
+                        style={{ height: `${heightPct}%` }}
+                        className={`bar-fill tier-${h.tier}`}
+                      />
                     </div>
-
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
-                      <span>Salidas prom: <strong>{d.promedioCorridasPorDia}</strong></span>
-                      <span>(N={d.diasMuestreados})</span>
-                    </div>
+                    <span className={`bar-label ${h.tier === 'pico' ? 'peak' : h.tier === 'muerta' ? 'dead' : ''}`}>
+                      {h.shortLabel}
+                    </span>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* PANEL INTELIGENTE DE SUGERENCIAS Y RECOMENDACIONES OPERATIVAS SATURNO V */}
-          <div className="chart-panel" style={{ marginBottom: '1.5rem', border: '1px solid rgba(0, 136, 255, 0.35)', background: 'linear-gradient(135deg, rgba(0, 136, 255, 0.08), rgba(16, 185, 129, 0.05))' }}>
-            <div className="chart-header">
-              <div>
-                <h3 style={{ color: '#0088ff' }}>
-                  <Lightbulb size={20} color="#0088ff" />
-                  Sugerencias y Recomendaciones de Optimización Operativa
-                </h3>
-                <p>
-                  Recomendaciones generadas por el Cerebro Estadístico basándose en los promedios reales calculados en el filtro activo.
-                </p>
+          {/* PANEL DUAL: VENTANAS DE 15/20/30 MINUTOS (MÁS GENTE / 30-36 LUGARES vs HORAS MUERTAS) */}
+          <div className="dual-windows-grid">
+            <div className="chart-panel" style={{ marginBottom: 0 }}>
+              <div className="chart-header" style={{ marginBottom: '1rem' }}>
+                <div>
+                  <h3 style={{ color: '#10b981' }}>
+                    <TrendingUp size={19} color="#10b981" />
+                    Mejores puntos de {intervalLabel} (Unidades 30–36 lug.)
+                  </h3>
+                  <p>Top 6 lapsos de {intervalLabel} donde sale más gente para llenar unidades grandes.</p>
+                </div>
               </div>
+
+              {logistics.top20MinPeak.length === 0 ? (
+                <div className="empty-state-box">Sin registros de pasajeros en el filtro seleccionado.</div>
+              ) : (
+                <div className="window-list">
+                  {logistics.top20MinPeak.map((slot, idx) => (
+                    <div key={slot.key} className="window-item window-peak">
+                      <div className="window-rank peak-rank">#{idx + 1}</div>
+                      <div className="window-info">
+                        <div className="window-time-row">
+                          <span className="window-time">{slot.label}</span>
+                          <span className={`slot20-pill pill-${slot.busTier}`}>{slot.tierLabel}</span>
+                        </div>
+                        <div className="window-sub">
+                          {slot.avgCorridas} salidas/{intervalShort} · {slot.fillPct30}% de 30 lug ({slot.fillPct36}% de 36) · ≥30 en <strong>{slot.reliability30Pct}%</strong> días
+                        </div>
+                      </div>
+                      <div className="window-val" style={{ color: '#10b981' }}>
+                        {slot.avgPax} <small>pax</small>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px', marginTop: '1rem' }}>
-              <div style={{ background: 'var(--surface-color)', padding: '14px', borderRadius: '12px', borderLeft: '4px solid #10b981' }}>
-                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#10b981', marginBottom: '6px' }}>
-                  Afluencia de Viernes vs. Resto de la Semana
+            <div className="chart-panel" style={{ marginBottom: 0 }}>
+              <div className="chart-header" style={{ marginBottom: '1rem' }}>
+                <div>
+                  <h3 style={{ color: '#f59e0b' }}>
+                    <TrendingDown size={19} color="#f59e0b" />
+                    Lapsos de {intervalLabel} Muertos (Evitar 30–36 lug.)
+                  </h3>
+                  <p>Franjas de {intervalLabel} con menor pasaje donde conviene solo unidad chica o abrir frecuencia.</p>
                 </div>
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-main)', margin: 0, lineHeight: 1.4 }}>
-                  En promedio, el día de mayor demanda es <strong>{analyticsEngine.peakDayObj?.day}</strong> con <strong>{analyticsEngine.peakDayObj?.promedioPaxPorDia.toLocaleString()} pax promedio</strong>. Se recomienda priorizar unidades de máxima capacidad (36 pax) y acortar la frecuencia de salida a menos de {Math.max(10, analyticsEngine.promedioFrecuenciaMin - 3)} minutos en sus horas pico.
+              </div>
+
+              {logistics.top20MinDead.length === 0 ? (
+                <div className="empty-state-box">Sin tramos muertos detectados en el filtro seleccionado.</div>
+              ) : (
+                <div className="window-list">
+                  {logistics.top20MinDead.map((slot, idx) => (
+                    <div key={slot.key} className="window-item window-dead">
+                      <div className="window-rank dead-rank">#{idx + 1}</div>
+                      <div className="window-info">
+                        <div className="window-time-row">
+                          <span className="window-time">{slot.label}</span>
+                          <span className={`slot20-pill pill-${slot.busTier}`}>{slot.tierLabel}</span>
+                        </div>
+                        <div className="window-sub">
+                          {slot.avgCorridas} salidas/{intervalShort} · máx {slot.maxDayPax} pax · {slot.fillPct30}% de 30 lug
+                        </div>
+                      </div>
+                      <div className="window-val" style={{ color: '#f59e0b' }}>
+                        {slot.avgPax} <small>pax</small>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* MATRIZ DIRECTA POR HORA DIVIDIDA EN LAPSOS DE 15/20/30/60 MINUTOS */}
+          {renderSlot20Matrix(true)}
+
+          {/* CONCLUSIONES LOGÍSTICAS ACCIONABLES */}
+          <div className="chart-panel recommendations-panel" style={{ marginTop: '1.5rem' }}>
+            <div className="chart-header" style={{ marginBottom: '1rem' }}>
+              <div>
+                <h3 style={{ color: 'var(--primary)' }}>
+                  <Lightbulb size={20} color="var(--primary)" />
+                  Conclusiones y Decisiones Logísticas Recomendadas
+                </h3>
+                <p>Generadas directamente a partir de los promedios reales del periodo seleccionado.</p>
+              </div>
+            </div>
+            <div className="recommendations-grid">
+              <div className="rec-card" style={{ borderLeftColor: '#a855f7' }}>
+                <div className="rec-title" style={{ color: '#a855f7' }}>Despacho de Unidades 30–36 Lugares</div>
+                <p>
+                  {logistics.bus30_36Metrics.totalOptimalSlots > 0 ? (
+                    <>
+                      Se detectaron <strong>{logistics.bus30_36Metrics.totalOptimalSlots} lapsos de {intervalLabel}</strong> que llenan unidades de 30–36 lugares (
+                      <strong>{logistics.bus30_36Metrics.countLleno36}</strong> llenan 36 lug. y{' '}
+                      <strong>{logistics.bus30_36Metrics.countLleno30}</strong> llenan 30–35 lug.), sumando{' '}
+                      <strong>{logistics.bus30_36Metrics.totalBuses30_36PerDay} salidas llenas/día</strong>. El punto más fuerte es{' '}
+                      <strong>{logistics.top20MinPeak[0]?.label}</strong> ({logistics.top20MinPeak[0]?.avgPax} pax prom).
+                    </>
+                  ) : (
+                    `En el promedio actual ningún lapso de ${intervalLabel} alcanza ≥30 pax por sí solo. Prueba ampliando el lapso (30 min o 1 hora), revisa los tramos parciales (22–29 pax) o selecciona un día fuerte específico.`
+                  )}
                 </p>
               </div>
 
-              <div style={{ background: 'var(--surface-color)', padding: '14px', borderRadius: '12px', borderLeft: '4px solid #06b6d4' }}>
-                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#06b6d4', marginBottom: '6px' }}>
-                  Eficiencia y Promedio por Salida
-                </div>
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-main)', margin: 0, lineHeight: 1.4 }}>
-                  El promedio global es de <strong>{analyticsEngine.promedioPasajerosPorSalida} pasajeros por corrida</strong> (ocupación media del <strong>{Math.round((analyticsEngine.promedioPasajerosPorSalida / 36) * 100)}%</strong> respecto al tope de 36 pax). En franjas con ocupación inferior al 40%, espaciar las salidas conserva recursos sin afectar el servicio.
+              <div className="rec-card" style={{ borderLeftColor: '#10b981' }}>
+                <div className="rec-title" style={{ color: '#10b981' }}>Refuerzo en Horas Pico</div>
+                <p>
+                  {logistics.peakHours[0] ? (
+                    <>
+                      La mayor demanda se concentra en <strong>{topPeakLabel}</strong> (hasta{' '}
+                      <strong>{logistics.peakHours[0].avgPax} pax/hora</strong> y{' '}
+                      <strong>{logistics.peakHours[0].occupancyPct}%</strong> de ocupación). Conviene
+                      programar unidades de mayor capacidad y reducir el intervalo a{' '}
+                      <strong>{Math.max(5, logistics.peakAvgFrec - 3)} min</strong>.
+                    </>
+                  ) : (
+                    'Aún no hay suficientes registros con pasajeros para calcular recomendaciones de hora pico.'
+                  )}
                 </p>
               </div>
 
-              <div style={{ background: 'var(--surface-color)', padding: '14px', borderRadius: '12px', borderLeft: '4px solid #f59e0b' }}>
-                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#f59e0b', marginBottom: '6px' }}>
-                  Sintonía de Frecuencias en Horas Pico
-                </div>
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-main)', margin: 0, lineHeight: 1.4 }}>
-                  La frecuencia promedio registrada es de <strong>{analyticsEngine.promedioFrecuenciaMin} minutos</strong>. Para absorber el pasaje de la hora máxima (<strong>{analyticsEngine.peakHourObj?.label}</strong> con {analyticsEngine.peakHourObj?.pasajeros} pax), se sugiere reforzar con salidas directas exprés.
+              <div className="rec-card" style={{ borderLeftColor: '#f59e0b' }}>
+                <div className="rec-title" style={{ color: '#f59e0b' }}>Ahorro en Horas Muertas</div>
+                <p>
+                  {logistics.deadHours[0] ? (
+                    <>
+                      Las franjas más lentas ocurren en <strong>{topDeadLabel}</strong> (promedio de{' '}
+                      <strong>{logistics.deadHours[0].avgPax} pax/hora</strong>, ocupación de{' '}
+                      <strong>{logistics.deadHours[0].occupancyPct}%</strong>). Abrir la frecuencia a{' '}
+                      <strong>{Math.min(30, Math.max(15, logistics.deadAvgFrec + 5))} min</strong> evita
+                      despachar unidades casi vacías.
+                    </>
+                  ) : (
+                    'No se detectan horas muertas pronunciadas en el rango seleccionado.'
+                  )}
+                </p>
+              </div>
+
+              <div className="rec-card" style={{ borderLeftColor: '#3b82f6' }}>
+                <div className="rec-title" style={{ color: '#3b82f6' }}>Balance Semanal de Flota</div>
+                <p>
+                  {logistics.strongestDay && logistics.strongestDay.avgPaxDay > 0 ? (
+                    <>
+                      El día más fuerte es <strong>{logistics.strongestDay.day}</strong> (
+                      <strong>{logistics.strongestDay.avgPaxDay.toLocaleString()} pax/día</strong>)
+                      {logistics.slowestDay && logistics.slowestDay.day !== logistics.strongestDay.day ? (
+                        <>
+                          {' '}frente a <strong>{logistics.slowestDay.day}</strong> (
+                          <strong>{logistics.slowestDay.avgPaxDay.toLocaleString()} pax/día</strong>).
+                          Ajustar el rol de unidades para <strong>{logistics.strongestDay.day}</strong>{' '}
+                          maximiza la captación de pasaje.
+                        </>
+                      ) : (
+                        '.'
+                      )}
+                    </>
+                  ) : (
+                    'Registra más días de operación para habilitar el comparativo semanal automático.'
+                  )}
                 </p>
               </div>
             </div>
           </div>
+        </>
+      )}
 
-          {/* GRÁFICO PRINCIPAL INTERACTIVO SEGÚN AGRUPACIÓN SELECCIONADA */}
-          {agrupacion === 'horario' && (
-            <div className="chart-panel">
-              <div className="chart-header">
-                <div>
-                  <h3>
-                    <Zap size={20} color="var(--primary)" />
-                    Afluencia de Pasajeros y Salidas por Hora del Día ({selectedBase})
-                  </h3>
-                  <p>
-                    Lectura agrupada de horarios de salida y cantidad de pasajeros. Las barras esmeralda/cían representan las Horas Pico del servicio.
-                  </p>
-                </div>
-                <div className="legend-box">
-                  <div className="legend-item">
-                    <div className="legend-dot" style={{ background: 'linear-gradient(135deg, #00ffff, #10b981)' }} />
-                    <span>Horas Pico Matutina / Vespertina</span>
-                  </div>
-                  <div className="legend-item">
-                    <div className="legend-dot" style={{ background: '#334155' }} />
-                    <span>Horario Estándar</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Gráfico SVG / CSS de Columnas por Horario */}
-              <div className="bar-chart-container">
-                {analyticsEngine.hourlyData.map((d, index) => {
-                  const heightPercentage = Math.max(8, (d.pasajeros / analyticsEngine.maxHourlyPasajeros) * 100);
-                  return (
-                    <div key={index} className="bar-column">
-                      <div className="bar-tooltip">
-                        <strong>{d.pasajeros.toLocaleString()} pasajeros</strong> ({d.corridas} salidas a las {d.label})
-                      </div>
-
-                      <div className="bar-track">
-                        <div
-                          style={{ height: `${heightPercentage}%` }}
-                          className={`bar-fill ${d.isPeak ? 'peak' : 'normal'}`}
-                        />
-                      </div>
-
-                      <span className={`bar-label ${d.isPeak ? 'peak' : ''}`}>
-                        {d.label}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+      {/* =====================================================================
+          VISTA 2: PLANEADOR DEDICADO DE TURNOS (15 / 20 / 30 MIN · 30-36 LUGARES)
+         ===================================================================== */}
+      {viewMode === 'turnos20' && (
+        <>
+          <div className="bus-summary-strip">
+            <div className="bus-summary-box box-lleno36">
+              <span className="bus-box-label">Llenan 36 lugares (≥36 pax)</span>
+              <strong>{logistics.bus30_36Metrics.countLleno36}</strong>
+              <small>lapsos de {intervalLabel} al día</small>
             </div>
-          )}
-
-          {agrupacion === 'dia' && (
-            <div className="chart-panel">
-              <div className="chart-header">
-                <div>
-                  <h3>
-                    <Calendar size={20} color="var(--primary)" />
-                    Afluencia de Pasajeros por Día de la Semana ({selectedBase})
-                  </h3>
-                  <p>
-                    Agrupación semanal del comportamiento del pasaje leyendo las tablas OTP por día.
-                  </p>
-                </div>
-              </div>
-
-              <div className="bar-chart-container" style={{ height: '240px' }}>
-                {analyticsEngine.weeklyData.map((d, idx) => {
-                  const heightPercentage = Math.max(12, (d.pasajeros / analyticsEngine.maxWeeklyPasajeros) * 100);
-                  const isStrong = d.day === 'Viernes' || d.day === 'Lunes';
-                  return (
-                    <div key={idx} className="bar-column">
-                      <div className="bar-tooltip">
-                        <strong>{d.pasajeros.toLocaleString()} pasajeros</strong> ({d.corridas} salidas en {d.day})
-                      </div>
-
-                      <div className="bar-track">
-                        <div
-                          style={{ height: `${heightPercentage}%` }}
-                          className={`bar-fill ${isStrong ? 'peak' : 'normal'}`}
-                        />
-                      </div>
-
-                      <span className={`bar-label ${isStrong ? 'peak' : ''}`}>
-                        {d.day}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+            <div className="bus-summary-box box-lleno30">
+              <span className="bus-box-label">Llenan 30–35 lugares</span>
+              <strong>{logistics.bus30_36Metrics.countLleno30}</strong>
+              <small>lapsos de {intervalLabel} al día</small>
             </div>
-          )}
-
-          {agrupacion === 'semana' && (
-            <div className="chart-panel">
-              <div className="chart-header">
-                <div>
-                  <h3>
-                    <Calendar size={20} color="var(--primary)" />
-                    Afluencia y Corridas por Semana Operativa ({selectedBase})
-                  </h3>
-                  <p>
-                    Conteo exacto por semana basado en las hojas de rol procesadas.
-                  </p>
-                </div>
-              </div>
-
-              <div className="bar-chart-container" style={{ height: '240px' }}>
-                {analyticsEngine.weeksTrendData.length === 0 ? (
-                  <div style={{ color: 'var(--text-muted)', textAlign: 'center', width: '100%', padding: '40px' }}>
-                    No hay hojas OTP registradas en el periodo seleccionado.
-                  </div>
-                ) : (
-                  analyticsEngine.weeksTrendData.map((d, idx) => {
-                    const heightPercentage = Math.max(15, (d.pasajeros / analyticsEngine.maxWeeksTrendPasajeros) * 100);
-                    return (
-                      <div key={idx} className="bar-column">
-                        <div className="bar-tooltip">
-                          <strong>{d.pasajeros.toLocaleString()} pasajeros</strong> ({d.corridas} salidas en {d.weekLabel})
-                        </div>
-
-                        <div className="bar-track">
-                          <div
-                            style={{ height: `${heightPercentage}%` }}
-                            className="bar-fill peak"
-                          />
-                        </div>
-
-                        <span className="bar-label" style={{ fontSize: '0.72rem' }}>
-                          {d.weekLabel.replace('Semana del ', '')}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+            <div className="bus-summary-box box-parcial">
+              <span className="bus-box-label">Parciales (22–29 pax)</span>
+              <strong>{logistics.bus30_36Metrics.countParcial}</strong>
+              <small>viables consolidando salidas</small>
             </div>
-          )}
-
-          {agrupacion === 'mes' && (
-            <div className="chart-panel">
-              <div className="chart-header">
-                <div>
-                  <h3>
-                    <ShieldCheck size={20} color="var(--primary)" />
-                    Tendencia Mensual del Pasaje ({selectedBase})
-                  </h3>
-                  <p>Resumen consolidado de afluencia real sumada por mes.</p>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem' }}>
-                {analyticsEngine.monthsTrendData.length === 0 ? (
-                  <div style={{ color: 'var(--text-muted)', padding: '20px' }}>No hay datos en el periodo seleccionado.</div>
-                ) : (
-                  analyticsEngine.monthsTrendData.map((m, i) => (
-                    <div key={i} className="monthly-card">
-                      <div className="monthly-header">
-                        <strong style={{ fontSize: '1.1rem', color: 'var(--text-main)' }}>{m.mes}</strong>
-                        <span style={{ color: '#10b981', fontWeight: 700, fontSize: '0.82rem' }}>Real OTP</span>
-                      </div>
-                      <div className="monthly-grid">
-                        <div>
-                          Pasajeros Totales:
-                          <br />
-                          <strong style={{ color: 'var(--primary)' }}>{m.pasajeros.toLocaleString()} pax</strong>
-                        </div>
-                        <div>
-                          Corridas Totales:
-                          <br />
-                          <strong>{m.corridas} salidas</strong>
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+            <div className="bus-summary-box box-total">
+              <span className="bus-box-label">Salidas 30–36 recomendadas</span>
+              <strong>{logistics.bus30_36Metrics.totalBuses30_36PerDay}</strong>
+              <small>unidades grandes llenas / día</small>
             </div>
-          )}
+          </div>
 
-          {/* GRÁFICA COMPARATIVA ENTRE DÍAS POR HORA (04:00 - 00:00 CIERRE) */}
-          <div className="chart-panel" style={{ marginTop: '2rem' }}>
-            <div className="chart-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
+          {renderSlot20Matrix(false)}
+
+          {/* CRONOGRAMA ORDENADO DE PUNTOS ÓPTIMOS PARA ARMAR EL ROL */}
+          <div className="chart-panel">
+            <div className="chart-header" style={{ marginBottom: '1rem' }}>
               <div>
-                <h3>
-                  <Activity size={20} color="var(--primary)" />
-                  Comparativa de Pasaje por Hora entre Días ({selectedBase})
+                <h3 style={{ color: '#10b981' }}>
+                  <CheckCircle2 size={19} color="#10b981" />
+                  Cronograma de Puntos Óptimos para Meter Unidades de 30–36 Lugares (Lapsos de {intervalLabel})
                 </h3>
                 <p>
-                  Compara la afluencia hora por hora desde la primera salida (04:00) hasta el cierre del servicio (00:00). Elige qué días comparar:
+                  Lista cronológica lista para armar tu rol: todos los lapsos de {intervalLabel} con promedio ≥30 pasajeros.
                 </p>
-              </div>
-
-              {/* Pills para seleccionar qué días comparar */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {(['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] as const).map(dia => {
-                  const isActive = compareDays.includes(dia);
-                  const color = DAY_COLORS[dia] || 'var(--primary)';
-                  return (
-                    <button
-                      key={dia}
-                      onClick={() => {
-                        if (isActive) {
-                          if (compareDays.length > 1) {
-                            setCompareDays(compareDays.filter(d => d !== dia));
-                          }
-                        } else {
-                          setCompareDays([...compareDays, dia]);
-                        }
-                      }}
-                      style={{
-                        background: isActive ? `${color}25` : 'transparent',
-                        border: `1px solid ${isActive ? color : 'var(--border)'}`,
-                        color: isActive ? color : 'var(--text-muted)',
-                        padding: '4px 10px',
-                        borderRadius: '20px',
-                        fontSize: '0.78rem',
-                        fontWeight: isActive ? 700 : 500,
-                        cursor: 'pointer',
-                        transition: 'all 0.2s ease',
-                        boxShadow: isActive ? `0 0 10px ${color}40` : 'none',
-                      }}
-                    >
-                      {dia}
-                    </button>
-                  );
-                })}
               </div>
             </div>
 
-            {/* Gráfica Multibarra Comparativa Horaria */}
-            <div className="bar-chart-container" style={{ height: '280px', overflowX: 'auto', paddingBottom: '10px' }}>
-              {analyticsEngine.comparativeHourlyData.map((ch, idx) => (
-                <div key={idx} className="bar-column" style={{ minWidth: '45px', padding: '0 2px' }}>
-                  <div className="bar-tooltip" style={{ minWidth: '160px' }}>
-                    <strong>{ch.hour} ({ch.label})</strong>
-                    <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '2px', textAlign: 'left' }}>
-                      {compareDays.map(dia => (
-                        <div key={dia} style={{ display: 'flex', justifyContent: 'space-between', color: DAY_COLORS[dia] }}>
-                          <span>{dia}:</span>
-                          <strong>{(ch.counts[dia] || 0).toLocaleString()} pax</strong>
-                        </div>
-                      ))}
+            {logistics.optimal20MinSlots.length === 0 ? (
+              <div className="empty-state-box">
+                Ningún lapso de {intervalLabel} alcanza un promedio ≥30 pasajeros con los filtros actuales. Prueba cambiando a lapsos de 30 min o 1 hora, filtrando un día fuerte (ej. Lunes–Viernes) o revisando los tramos parciales (22–29 pax) arriba.
+              </div>
+            ) : (
+              <div className="bus-schedule-grid">
+                {logistics.optimal20MinSlots.map((slot) => (
+                  <div key={slot.key} className={`bus-schedule-chip tier-${slot.busTier}`}>
+                    <div className="bus-chip-top">
+                      <strong>{slot.label}</strong>
+                      <span className={`slot20-pill pill-${slot.busTier}`}>{slot.tierLabel}</span>
+                    </div>
+                    <div className="bus-chip-pax">
+                      {slot.avgPax} pax prom <small>(máx {slot.maxDayPax})</small>
+                    </div>
+                    <div className="bus-chip-meta">
+                      <span>{slot.busesRecommended}× unidad 30-36</span>
+                      <span>≥30 en <strong>{slot.reliability30Pct}%</strong> días</span>
                     </div>
                   </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
-                  <div className="bar-track" style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-end', gap: '2px', width: '100%' }}>
-                    {compareDays.map(dia => {
-                      const count = ch.counts[dia] || 0;
-                      const heightPercentage = Math.max(6, (count / Math.max(1, analyticsEngine.maxComparativePasajeros)) * 100);
-                      const color = DAY_COLORS[dia] || 'var(--primary)';
+      {/* =====================================================================
+          VISTA 3: MAPA DE CALOR (7 DÍAS × HORAS DEL DÍA)
+         ===================================================================== */}
+      {viewMode === 'heatmap' && (
+        <div className="chart-panel">
+          <div className="chart-header">
+            <div>
+              <h3>
+                <Grid size={20} color="var(--primary)" />
+                Mapa de Calor Logístico — Pasajeros Promedio por Día y Hora ({selectedBase})
+              </h3>
+              <p>
+                Cruce completo de los 7 días contra cada hora operativa. Verde intenso = hora pico; tono tenue = hora muerta.
+              </p>
+            </div>
+          </div>
+
+          <div className="heatmap-scroll">
+            <table className="heatmap-table">
+              <thead>
+                <tr>
+                  <th>Día</th>
+                  {HOURS_LIST.map((h) => (
+                    <th key={h}>{h.slice(0, 2)}h</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {logistics.heatmapMatrix.map((row) => (
+                  <tr key={row.day}>
+                    <td className="heatmap-day-cell">
+                      <strong>{row.shortDay}</strong>
+                      <small>N={row.sampledDays}</small>
+                    </td>
+                    {row.cells.map((cell) => {
+                      const ratio = cell.avgPax / logistics.heatmapMax;
+                      let bg = 'rgba(148, 163, 184, 0.06)';
+                      let color = 'var(--text-muted)';
+                      if (cell.avgPax > 0) {
+                        if (ratio >= 0.72) {
+                          bg = 'rgba(16, 185, 129, 0.85)';
+                          color = '#ffffff';
+                        } else if (ratio >= 0.45) {
+                          bg = 'rgba(59, 130, 246, 0.55)';
+                          color = '#ffffff';
+                        } else if (ratio >= 0.2) {
+                          bg = 'rgba(245, 158, 11, 0.35)';
+                          color = 'var(--text-main)';
+                        } else {
+                          bg = 'rgba(245, 158, 11, 0.14)';
+                          color = 'var(--text-muted)';
+                        }
+                      }
                       return (
-                        <div
-                          key={dia}
-                          style={{
-                            height: `${heightPercentage}%`,
-                            width: `${Math.max(15, Math.floor(100 / compareDays.length))}%`,
-                            background: color,
-                            borderRadius: '3px 3px 0 0',
-                            boxShadow: count > 0 ? `0 0 6px ${color}60` : 'none',
-                            transition: 'height 0.3s ease',
-                          }}
-                        />
+                        <td
+                          key={cell.hour}
+                          className="heatmap-cell"
+                          style={{ background: bg, color }}
+                          title={`${row.day} ${formatHourRange(cell.hour)}: ${cell.avgPax} pax prom (${cell.avgCorridas} salidas)`}
+                        >
+                          {cell.avgPax > 0 ? cell.avgPax : cell.hasData ? '0' : '·'}
+                        </td>
                       );
                     })}
-                  </div>
-
-                  <span className="bar-label" style={{ fontSize: ch.hour === '00:00' ? '0.64rem' : '0.72rem' }}>
-                    {ch.label}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* Leyenda Visual de Colores por Día */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginTop: '14px', justifyContent: 'center', borderTop: '1px solid var(--border)', paddingTop: '12px' }}>
-              {compareDays.map(dia => (
-                <div key={dia} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem' }}>
-                  <div style={{ width: '12px', height: '12px', borderRadius: '3px', background: DAY_COLORS[dia] }} />
-                  <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{dia}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Grilla inferior con Desglose Detallado por Día */}
-          <div className="stats-bottom-grid">
-            <div className="chart-panel" style={{ margin: 0 }}>
-              <div className="chart-header" style={{ marginBottom: '1.5rem' }}>
-                <div>
-                  <h3>
-                    <Calendar size={19} color="var(--primary)" />
-                    {agrupacion === 'semana' ? 'Desglose por Semana Operativa' : 'Desglose de Pasajeros de Lunes a Domingo'}
-                  </h3>
-                  <p>Comportamiento porcentual de afluencia en {selectedBase}.</p>
-                </div>
-              </div>
-
-              <div>
-                {agrupacion === 'semana' ? (
-                  analyticsEngine.weeksTrendData.length === 0 ? (
-                    <div style={{ color: 'var(--text-muted)', padding: '15px' }}>No hay semanas registradas.</div>
-                  ) : (
-                    analyticsEngine.weeksTrendData.map((item, idx) => {
-                      const perc = Math.round((item.pasajeros / analyticsEngine.maxWeeksTrendPasajeros) * 100);
-                      return (
-                        <div key={idx} className="weekly-item">
-                          <div className="weekly-header">
-                            <div className="weekly-day-group">
-                              <span style={{ minWidth: '130px', color: 'var(--text-main)', fontWeight: 700 }}>{item.weekLabel}</span>
-                            </div>
-                            <span style={{ color: 'var(--primary)', fontWeight: 700 }}>
-                              {item.pasajeros.toLocaleString()} pax ({item.corridas} salidas)
-                            </span>
-                          </div>
-
-                          <div className="weekly-progress-bar">
-                            <div
-                              style={{ width: `${perc}%`, background: 'var(--primary)' }}
-                              className="weekly-progress-fill"
-                            />
-                          </div>
-                        </div>
-                      );
-                    })
-                  )
-                ) : (
-                  analyticsEngine.weeklyData.map((item, idx) => {
-                    const perc = Math.round((item.pasajeros / analyticsEngine.maxWeeklyPasajeros) * 100);
-                    return (
-                      <div key={idx} className="weekly-item">
-                        <div className="weekly-header">
-                          <div className="weekly-day-group">
-                            <span style={{ minWidth: '85px', color: 'var(--text-main)', fontWeight: 700 }}>{item.day}</span>
-                            <span className="day-badge">{item.status}</span>
-                          </div>
-                          <span style={{ color: item.color, fontWeight: 700 }}>
-                            {item.pasajeros.toLocaleString()} pax ({item.corridas} salidas)
-                          </span>
-                        </div>
-
-                        <div className="weekly-progress-bar">
-                          <div
-                            style={{ width: `${perc}%`, background: item.color }}
-                            className="weekly-progress-fill"
-                          />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Resumen de Hallazgos Analíticos */}
-            <div className="chart-panel" style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div>
-                <div className="chart-header" style={{ marginBottom: '1.2rem' }}>
-                  <div>
-                    <h3>
-                      <ShieldCheck size={19} color="#10b981" />
-                      Hallazgos Operativos del Cerebro
-                    </h3>
-                    <p>Patrones identificados en las tablas de rol para {selectedBase}.</p>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div className="monthly-card" style={{ margin: 0 }}>
-                    <strong style={{ color: 'var(--primary)', display: 'block', marginBottom: '4px' }}>
-                      ⚡ Conteo Exacto de Corridas por Hora
-                    </strong>
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                      El motor agrupa cada corrida en su franja horaria (ej. 12:00 a 12:59 entra en <strong>12:00</strong>) y suma el pasaje de esas corridas (con capacidad máxima de <strong>36 pax/unidad</strong>).
-                    </span>
-                  </div>
-
-                  <div className="monthly-card" style={{ margin: 0 }}>
-                    <strong style={{ color: '#10b981', display: 'block', marginBottom: '4px' }}>
-                      📅 Comportamiento por Días Fuertes
-                    </strong>
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                      Los <strong>Viernes y Lunes</strong> presentan un incremento de afluencia de <strong>+18% de pasajeros</strong> en comparación al resto de la semana laboral.
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div
-                style={{
-                  marginTop: '1.5rem',
-                  padding: '1rem',
-                  borderRadius: '12px',
-                  background: 'rgba(0, 255, 255, 0.05)',
-                  border: '1px solid var(--glass-border)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '12px'
-                }}
-              >
-                <Info size={22} color="var(--primary)" style={{ flexShrink: 0 }} />
-                <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  <strong style={{ color: 'var(--primary)' }}>Sincronización OTP:</strong> Los cálculos agrupan dinámicamente los campos <code>horario</code>, <code>frec</code> y <code>pasajeros</code> de las tablas en Supabase filtrando primero por base.
-                </span>
-              </div>
-            </div>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {activeTab === 'rendimiento_eco' && (
-        <div className="chart-panel" style={{ textAlign: 'center', padding: '4rem 2rem' }}>
-          <Layers size={48} color="var(--primary)" style={{ margin: '0 auto 1rem' }} />
-          <h3>Análisis de Plantillas por Base</h3>
-          <p style={{ maxWidth: '520px', margin: '0 auto' }}>
-            Este panel contrasta las plantillas predeterminadas (Entre Semana, Sabatino, Dominical) para verificar la rotación de operadores y ECOs asignados en cada base operativa.
-          </p>
+      {/* =====================================================================
+          VISTA 4: TABLA LOGÍSTICA DETALLADA HORA POR HORA
+         ===================================================================== */}
+      {viewMode === 'tabla' && (
+        <div className="chart-panel">
+          <div className="chart-header">
+            <div>
+              <h3>
+                <TableIcon size={20} color="var(--primary)" />
+                Desglose Logístico Hora por Hora ({selectedDay === 'TODOS' ? 'Todos los Días' : selectedDay} · {selectedBase})
+              </h3>
+              <p>
+                Datos concretos por franja horaria con desglose en {slotInterval === 60 ? 'lapsos de 1 hora' : `${logistics.slotMeta.count} turnos de ${slotInterval} minutos`} y recomendación de despacho.
+              </p>
+            </div>
+            <div className="stats-time-pills" title="Tamaño de cada lapso por hora">
+              {([15, 20, 30, 60] as const).map((mins) => (
+                <button
+                  key={mins}
+                  onClick={() => setSlotInterval(mins)}
+                  className={`stats-time-btn ${slotInterval === mins ? 'active' : ''}`}
+                >
+                  {mins === 60 ? '1 hora' : `${mins} min`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="heatmap-scroll">
+            <table className="logistics-detail-table">
+              <thead>
+                <tr>
+                  <th>Franja Horaria</th>
+                  <th>Clasificación</th>
+                  <th>PAX Prom / Día</th>
+                  <th>{slotInterval === 60 ? 'Lapso 1h (Bus 30-36)' : `Turnos ${slotInterval}m (${logistics.slotMeta.marks.join(' | ')})`}</th>
+                  <th>Salidas Prom</th>
+                  <th>PAX / Unidad</th>
+                  <th>Ocupación</th>
+                  <th>Frec. Prom</th>
+                  <th>Acción Logística Sugerida</th>
+                </tr>
+              </thead>
+              <tbody>
+                {logistics.hourlyAnalytics
+                  .filter((h) => h.totalCorridas > 0)
+                  .map((h) => {
+                    const slotRow = logistics.hourly20MinRows.find((r) => r.hour === h.hour);
+                    return (
+                      <tr key={h.hour}>
+                        <td><strong>{h.rangeLabel}</strong></td>
+                        <td>
+                          <span className={`tier-badge badge-${h.tier}`}>
+                            {h.tier === 'pico' ? 'HORA PICO' : h.tier === 'muerta' ? 'HORA MUERTA' : 'NORMAL'}
+                          </span>
+                        </td>
+                        <td><strong>{h.avgPax}</strong> pax</td>
+                        <td>
+                          <div className="table-slot20-mini">
+                            {slotRow?.slots.map((s) => (
+                              <span
+                                key={s.key}
+                                className={`mini-slot-pill pill-${s.busTier}`}
+                                title={`${s.label}: ${s.avgPax} pax prom (${s.tierLabel})`}
+                              >
+                                {s.mark} <strong>{s.avgPax}</strong>
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td>{h.avgCorridas}</td>
+                        <td>{h.paxPerUnit} pax</td>
+                        <td>
+                          <div className="occ-cell">
+                            <div className="occ-bar">
+                              <div
+                                style={{
+                                  width: `${Math.min(100, h.occupancyPct)}%`,
+                                  background:
+                                    h.occupancyPct >= 85
+                                      ? '#10b981'
+                                      : h.occupancyPct >= 45
+                                      ? '#3b82f6'
+                                      : '#f59e0b',
+                                }}
+                              />
+                            </div>
+                            <span>{h.occupancyPct}%</span>
+                          </div>
+                        </td>
+                        <td>{h.avgFrec > 0 ? `${h.avgFrec} min` : '--'}</td>
+                        <td style={{ textAlign: 'left', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                          {slotRow?.hasOptimalSlot ? (
+                            <strong style={{ color: '#10b981' }}>{slotRow.dispatchPlan}</strong>
+                          ) : (
+                            h.recommendation
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                {logistics.hourlyAnalytics.every((h) => h.totalCorridas === 0) && (
+                  <tr>
+                    <td colSpan={9} style={{ padding: '2rem', color: 'var(--text-muted)' }}>
+                      No hay registros operativos en el periodo y filtros seleccionados.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

@@ -85,7 +85,14 @@ export default function OTPScreen() {
   });
 
   const canEdit = (item: any) => {
-    return true;
+    if (userIsAdmin) return true;
+    const creator = String(item.creado_por || '')
+      .replace(/^\[OTP\]\s*/i, '')
+      .split('|')[0]
+      .trim()
+      .toLowerCase();
+    const me = String(currentUser || '').trim().toLowerCase();
+    return Boolean(me && creator && creator === me);
   };
 
   const handleDelete = (id: string) => {

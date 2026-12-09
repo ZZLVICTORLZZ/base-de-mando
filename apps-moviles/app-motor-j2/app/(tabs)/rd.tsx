@@ -75,7 +75,14 @@ export default function RDScreen() {
   });
 
   const canEdit = (item: any) => {
-    return true;
+    if (userIsAdmin) return true;
+    const creator = String(item.creado_por || '')
+      .replace(/^\[ROL\]\s*/i, '')
+      .split('|')[0]
+      .trim()
+      .toLowerCase();
+    const me = String(currentUser || '').trim().toLowerCase();
+    return Boolean(me && creator && creator === me);
   };
 
   const handleDelete = (id: string) => {

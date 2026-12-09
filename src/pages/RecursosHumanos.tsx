@@ -5,8 +5,9 @@ import { useOutletContext } from 'react-router-dom';
 import { 
   RefreshCw, Search, Plus, Trash2, Edit3, Save, X, Phone, Truck, 
   UserCheck, Users, CheckCircle2, AlertCircle, Shield, Star, Calendar, MessageCircle,
-  Briefcase, ArrowLeft
+  Briefcase, ArrowLeft, Key
 } from 'lucide-react';
+import { TabAccesos } from '../modules/admin/TabAccesos';
 
 const TabOperadores = ({ onBack, canEdit }: { onBack: () => void, canEdit?: boolean }) => {
   const [operadores, setOperadores] = useState<any[]>([]);
@@ -415,7 +416,7 @@ const TabOperadores = ({ onBack, canEdit }: { onBack: () => void, canEdit?: bool
 
 export const RecursosHumanos = () => {
   const { canEdit } = useOutletContext<any>() || { canEdit: false };
-  const [view, setView] = useState<'dashboard' | 'operadores'>('dashboard');
+  const [view, setView] = useState<'dashboard' | 'operadores' | 'accesos'>('dashboard');
 
   if (view === 'dashboard') {
     return (
@@ -424,7 +425,7 @@ export const RecursosHumanos = () => {
           <h1 className="text-4xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-emerald-400 via-teal-400 to-blue-500 mb-2 tracking-tight">
             Módulo de Recursos Humanos
           </h1>
-          <p className="text-slate-400 text-lg font-medium">Gestión integral de personal, expedientes y controles operativos de la ruta.</p>
+          <p className="text-slate-400 text-lg font-medium">Gestión integral de personal, expedientes, accesos y controles operativos de la ruta.</p>
         </div>
 
         <div className="grid-cards" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))' }}>
@@ -443,9 +444,28 @@ export const RecursosHumanos = () => {
               </p>
             </div>
           </div>
+
+          <div 
+            onClick={() => setView('accesos')}
+            className="glass-card table-row-hover" 
+            style={{ padding: '2rem', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '1rem', alignItems: 'flex-start' }}
+          >
+            <div style={{ background: 'var(--surface-color)', padding: '12px', borderRadius: 'var(--radius-md)', color: '#3b82f6' }}>
+              <Key size={32} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.5rem', fontWeight: 'bold' }}>Personal y Accesos</h3>
+              <p style={{ color: 'var(--text-muted)', lineHeight: '1.5' }}>
+                Tarjetas de Nivel (Permisos), Generador de accesos y Modo Lectura/Edición.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     );
+  }
+  if (view === 'accesos') {
+    return <TabAccesos onBack={() => setView('dashboard')} canEdit={canEdit} />;
   }
   return <TabOperadores onBack={() => setView('dashboard')} canEdit={canEdit} />;
 };
