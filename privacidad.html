@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Política de Privacidad — Motor J2 (Saturno V)</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #006847;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 24px 16px 60px;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 36px 32px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+    }
+    .badge {
+      display: inline-block;
+      background: rgba(0, 104, 71, 0.1);
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+      line-height: 1.25;
+      color: var(--text);
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 14px;
+      margin-bottom: 28px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    h2 {
+      font-size: 18px;
+      margin: 28px 0 10px;
+      color: var(--accent);
+    }
+    p {
+      margin: 0 0 12px;
+      color: #1e293b;
+    }
+    ul {
+      margin: 0 0 14px;
+      padding-left: 22px;
+      color: #1e293b;
+    }
+    li {
+      margin-bottom: 6px;
+    }
+    .contact-box {
+      margin-top: 24px;
+      padding: 18px 20px;
+      background: #f1f5f9;
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+    }
+    a {
+      color: var(--accent);
+      font-weight: 600;
+    }
+    footer {
+      text-align: center;
+      margin-top: 28px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 600px) {
+      .container { padding: 24px 18px; }
+      h1 { font-size: 23px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <span class="badge">Política de Privacidad Oficial</span>
+    <h1>Política de Privacidad — Motor J2</h1>
+    <div class="meta">
+      <strong>Aplicación:</strong> Motor J2 (Sistema Operativo Saturno V)<br />
+      <strong>Identificador de paquete:</strong> <code>com.basedemando.j2</code><br />
+      <strong>Última actualización:</strong> Diciembre 2026
+    </div>
+
+    <p>
+      La presente Política de Privacidad describe cómo la aplicación móvil <strong>Motor J2</strong>
+      (<code>com.basedemando.j2</code>), parte del ecosistema operativo <strong>Saturno V / Base de Mando</strong>,
+      recopila, utiliza y protege la información de los usuarios autorizados (tableristas, checadores y administradores).
+    </p>
+
+    <h2>1. Información que recopilamos</h2>
+    <p>Para el funcionamiento operativo del sistema de control y despacho de transporte, la aplicación recopila únicamente la información estrictamente necesaria:</p>
+    <ul>
+      <li><strong>Datos de acceso y perfil:</strong> correo electrónico corporativo o autorizado, nombre, nombre de usuario y nivel de permisos asignado por la administración.</li>
+      <li><strong>Registros operativos:</strong> horarios de salida y llegada, frecuencias, número económico de unidad (ECO), conteo de pasajeros (PAX / ABORX), observaciones y reportes de incidencias.</li>
+      <li><strong>Fotografías de evidencia operativa:</strong> imágenes capturadas voluntariamente por el checador al registrar una unidad mediante código QR o registro manual, almacenadas como respaldo de control operativo.</li>
+    </ul>
+
+    <h2>2. Permisos del dispositivo</h2>
+    <p>Motor J2 solicita únicamente los permisos necesarios para sus funciones operativas:</p>
+    <ul>
+      <li><strong>Cámara (CAMERA):</strong> se utiliza exclusivamente para escanear códigos QR de identificación de unidades y capturar fotografías de evidencia operativa.</li>
+      <li><strong>NFC (NFC):</strong> soporte opcional para lectura de etiquetas de identificación de unidades.</li>
+      <li><strong>Notificaciones, vibración y alarmas (POST_NOTIFICATIONS, VIBRATE, SCHEDULE_EXACT_ALARM, RECEIVE_BOOT_COMPLETED, WAKE_LOCK):</strong> se emplean para emitir alertas locales oportunas sobre salidas programadas y turnos pendientes (OTP).</li>
+    </ul>
+
+    <h2>3. Uso de la información</h2>
+    <p>Los datos recopilados se utilizan exclusivamente para:</p>
+    <ul>
+      <li>Autenticar el acceso seguro del personal autorizado.</li>
+      <li>Sincronizar en tiempo real las hojas de servicio (Roles, Proyecciones OTP, Tablas T.REAL e Incidencias) con el panel administrativo Base de Mando.</li>
+      <li>Generar reportes internos de desempeño logístico y estadísticas de afluencia de pasajeros.</li>
+    </ul>
+    <p>
+      <strong>No vendemos, alquilamos ni compartimos datos personales con terceros</strong> con fines comerciales o publicitarios.
+      La aplicación no muestra anuncios de terceros ni realiza rastreo publicitario.
+    </p>
+
+    <h2>4. Almacenamiento y seguridad</h2>
+    <p>
+      Toda la información transmitida entre la aplicación y nuestros servidores en <strong>Supabase</strong> viaja cifrada mediante protocolos seguros (HTTPS/TLS). El acceso a los datos está restringido por autenticación de cuentas y niveles de permiso definidos por la administración.
+    </p>
+
+    <h2>5. Conservación y eliminación de datos</h2>
+    <p>
+      La información operativa se conserva mientras sea necesaria para fines administrativos, logísticos y de auditoría interna.
+      Cualquier usuario puede solicitar la consulta, corrección o eliminación de su cuenta y datos personales asociados enviando un correo electrónico a la dirección de contacto indicada abajo; las solicitudes se atienden en un plazo máximo de 15 días hábiles.
+    </p>
+
+    <h2>6. Privacidad de menores</h2>
+    <p>
+      Motor J2 es una herramienta empresarial de uso interno dirigida exclusivamente a personal operativo adulto autorizado y no está diseñada ni dirigida a menores de 13 años.
+    </p>
+
+    <h2>7. Cambios a esta política</h2>
+    <p>
+      Podemos actualizar esta Política de Privacidad periódicamente para reflejar mejoras técnicas o requisitos regulatorios. Cualquier cambio será publicado en esta misma página con la fecha de actualización correspondiente.
+    </p>
+
+    <div class="contact-box">
+      <strong>Contacto y soporte de privacidad</strong><br />
+      Responsable: Administración Base de Mando — Sistema Saturno V<br />
+      Correo electrónico: <a href="mailto:victor_zonic@hotmail.com">victor_zonic@hotmail.com</a>
+    </div>
+  </main>
+
+  <footer>
+    &copy; 2026 Base de Mando · Sistema Saturno V · Motor J2
+  </footer>
+</body>
+</html>
