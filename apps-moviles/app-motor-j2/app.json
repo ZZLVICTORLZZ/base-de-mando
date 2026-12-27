@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.basedemando.j2",
-      "versionCode": 2,
+      "versionCode": 4,
       "permissions": [
         "android.permission.NFC",
         "android.permission.CAMERA",

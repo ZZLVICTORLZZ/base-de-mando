@@ -71,7 +71,7 @@ export function getTrealChecador(tabla: any): string {
  */
 export function classifyBase(baseName: string): 'nuevos' | 'indios' | 'paso' | 'otra' {
   const lower = (baseName || '').toLowerCase();
-  if (lower.includes('lago') || lower.includes('puente')) return 'paso';
+  if (lower.includes('lago') || lower.includes('puente') || lower.includes('mexiquense') || lower.includes('jardin')) return 'paso';
   if (lower.includes('nuevos')) return 'nuevos';
   if (lower.includes('indios')) return 'indios';
   return 'otra';

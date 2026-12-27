@@ -13,7 +13,8 @@ export const isAdmin = (): boolean => {
   
   // Aquí podemos leer el rol real de una variable global o de Supabase en el futuro
   const role = localStorage.getItem('apolo11_role');
-  return role === 'admin';
+  const level = parseInt(localStorage.getItem('apolo11_user_level') || '0', 10);
+  return role === 'admin' || level >= 9;
 };
 
 /**

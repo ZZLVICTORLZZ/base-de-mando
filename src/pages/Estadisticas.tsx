@@ -22,6 +22,8 @@ import {
   Bus,
   CheckCircle2,
   AlertTriangle,
+  UserPlus,
+  Award,
 } from 'lucide-react';
 import { supabase } from '../modules/core/supabaseClient';
 import { getTrealBase } from '../lib/trealUtils';
@@ -33,10 +35,59 @@ interface RawRow {
   frec?: string;
   eco?: string;
   pax?: number | string;
+  aborx?: number | string;
   pasajeros?: number | string;
   aforo?: number | string;
   isGhost?: boolean;
   ruta?: string;
+}
+
+const ABORX_BASES = ['Jardines', 'Lagos 2', 'Puente Mexiquense'] as const;
+const BASE_ACCENT_COLORS: Record<string, string> = {
+  'Nuevos Paseos': '#f97316',
+  Jardines: '#a855f7',
+  'Lagos 2': '#3b82f6',
+  'Puente Mexiquense': '#f43f5e',
+  'Indios Verdes': '#10b981',
+};
+
+const MONTH_NAMES = [
+  'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+  'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic',
+];
+
+function normalizeBaseName(baseName: string, creadoPor = ''): string {
+  const combined = `${baseName || ''} ${creadoPor || ''}`.toLowerCase();
+  if (combined.includes('puente') || combined.includes('mexiquense')) return 'Puente Mexiquense';
+  if (combined.includes('jardin')) return 'Jardines';
+  if (combined.includes('lago')) return 'Lagos 2';
+  if (combined.includes('indios')) return 'Indios Verdes';
+  if (combined.includes('nuevos') || combined.includes('paseos')) return 'Nuevos Paseos';
+  return (baseName || 'Base General').trim();
+}
+
+function matchesSelectedBase(selectedBase: string, canonicalBase: string): boolean {
+  if (selectedBase === 'TODAS') return true;
+  const target = selectedBase.toLowerCase();
+  const c = canonicalBase.toLowerCase();
+  if (target.includes('puente')) return c.includes('puente');
+  if (target.includes('jardin')) return c.includes('jardin');
+  if (target.includes('lago')) return c.includes('lago');
+  if (target.includes('indios')) return c.includes('indios');
+  if (target.includes('nuevos')) return c.includes('nuevos');
+  return c === target;
+}
+
+function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split('-');
+  const mIdx = parseInt(m, 10) - 1;
+  return `${MONTH_NAMES[mIdx] || m} ${y.slice(2)}`;
+}
+
+function formatDateShortES(iso: string): string {
+  const [y, m, d] = iso.split('-');
+  const mIdx = parseInt(m, 10) - 1;
+  return `${d} ${MONTH_NAMES[mIdx] || m} ${y.slice(2)}`;
 }
 
 interface RawTableRecord {
@@ -155,6 +206,14 @@ function parsePax(row: RawRow): number | null {
   return num;
 }
 
+function parseAborx(row: RawRow): number | null {
+  const raw = row.aborx;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const num = parseInt(String(raw).replace(/[^0-9]/g, ''), 10);
+  if (isNaN(num) || num < 0 || num > 120) return null;
+  return num;
+}
+
 function parseTimeMinutes(horario?: string): { h: number; m: number; totalMins: number } | null {
   if (!horario || !horario.includes(':') || horario === '--:--') return null;
   const [hStr, mStr] = horario.trim().split(':');
@@ -171,7 +230,8 @@ function getDayNameFromISO(fechaISO: string): string {
 }
 
 export function Estadisticas() {
-  const [viewMode, setViewMode] = useState<'resumen' | 'turnos20' | 'heatmap' | 'tabla'>('resumen');
+  const [viewMode, setViewMode] = useState<'resumen' | 'mesesAborx' | 'turnos20' | 'heatmap' | 'tabla'>('resumen');
+  const [monthlyMetric, setMonthlyMetric] = useState<'total' | 'promedio'>('total');
   const [slotInterval, setSlotInterval] = useState<SlotInterval>(20);
   const [slot20Filter, setSlot20Filter] = useState<'todos' | 'optimos30' | 'parciales22'>('todos');
   const [dataSource, setDataSource] = useState<'AMBAS' | 'TREAL' | 'OTP'>('AMBAS');
@@ -212,12 +272,12 @@ export function Estadisticas() {
           .select('id, fecha, created_at, creado_por, rows, plantillas_predeterminadas(name)')
           .ilike('creado_por', '[OTP]%')
           .order('fecha', { ascending: false })
-          .limit(400),
+          .limit(2000),
         supabase
           .from('tablas_treal')
           .select('id, fecha, created_at, creado_por, rows, plantillas_predeterminadas(name)')
           .order('fecha', { ascending: false })
-          .limit(400),
+          .limit(2000),
         supabase.from('unidades').select('numero, capacidad, pasajeros, aforo, asientos'),
       ]);
 
@@ -236,7 +296,7 @@ export function Estadisticas() {
           id: `treal_${t.id}`,
           source: 'TREAL',
           fecha: normalizeDateStr(t.fecha, t.created_at),
-          baseName: getTrealBase(t),
+          baseName: normalizeBaseName(getTrealBase(t), t.creado_por || ''),
           creado_por: t.creado_por || '',
           rows: Array.isArray(t.rows) ? t.rows : [],
         });
@@ -247,7 +307,7 @@ export function Estadisticas() {
           id: `otp_${r.id}`,
           source: 'OTP',
           fecha: normalizeDateStr(r.fecha, r.created_at),
-          baseName: extractOtpBase(r),
+          baseName: normalizeBaseName(extractOtpBase(r), r.creado_por || ''),
           creado_por: r.creado_por || '',
           rows: Array.isArray(r.rows) ? r.rows : [],
         });
@@ -265,45 +325,219 @@ export function Estadisticas() {
   // MOTOR LOGÍSTICO REAL — Cálculos por Día, Hora Pico, Hora Muerta, 30-min, Ocupación
   // =========================================================================
   const logistics = useMemo(() => {
-    // 1. Filtrar tablas por Fuente, Base y Rango de Fechas
-    // En modo AMBAS: si para una misma fecha+base existe TREAL con filas reales, preferimos TREAL para evitar duplicar conteo con OTP; si no existe TREAL para esa fecha+base, usamos OTP.
-    const baseFiltered = allRecords.filter((rec) => {
+    // Deduplicación inteligente sobre TODA la historia para la fuente elegida:
+    // En modo AMBAS, para cada fecha+base elegimos la fuente (TREAL vs OTP) con mayor volumen real de PAX/ABORX
+    // para que una prueba incompleta en TREAL jamás opaque un día completo de ~1,500 pax en OTP (ni viceversa).
+    const sourceRecordsAllDates = allRecords.filter((rec) => {
       if (dataSource !== 'AMBAS' && rec.source !== dataSource) return false;
-      if (selectedBase !== 'TODAS') {
-        const target = selectedBase.toLowerCase();
-        const b = rec.baseName.toLowerCase();
-        const c = rec.creado_por.toLowerCase();
-        const matches =
-          (target.includes('indios') && (b.includes('indios') || c.includes('indios'))) ||
-          (target.includes('lago') && (b.includes('lago') || c.includes('lago'))) ||
-          (target.includes('nuevos') && (b.includes('nuevos') || b.includes('paseos') || c.includes('nuevos')));
-        if (!matches) return false;
+      return true;
+    });
+
+    const sourceWinnerByDateBase: Record<string, 'TREAL' | 'OTP'> = {};
+    if (dataSource === 'AMBAS') {
+      const totalsByKey: Record<string, { treal: number; otp: number }> = {};
+      sourceRecordsAllDates.forEach((rec) => {
+        const key = `${rec.fecha}__${rec.baseName.toLowerCase().trim()}`;
+        if (!totalsByKey[key]) totalsByKey[key] = { treal: 0, otp: 0 };
+        const recTotal = rec.rows.reduce((s, r) => {
+          if (!r || r.isGhost) return s;
+          return s + (parsePax(r) ?? 0) + (parseAborx(r) ?? 0);
+        }, 0);
+        if (rec.source === 'TREAL') totalsByKey[key].treal += recTotal;
+        else totalsByKey[key].otp += recTotal;
+      });
+      Object.entries(totalsByKey).forEach(([key, v]) => {
+        sourceWinnerByDateBase[key] = v.treal >= v.otp && v.treal > 0 ? 'TREAL' : 'OTP';
+      });
+    }
+
+    const dedupedAllDates = sourceRecordsAllDates.filter((rec) => {
+      if (dataSource === 'AMBAS') {
+        const key = `${rec.fecha}__${rec.baseName.toLowerCase().trim()}`;
+        const winner = sourceWinnerByDateBase[key];
+        if (winner && rec.source !== winner) return false;
       }
+      return true;
+    });
+
+    // 1. Filtrar por Base y Rango de Fechas para las métricas principales
+    const effectiveRecords = dedupedAllDates.filter((rec) => {
+      if (!matchesSelectedBase(selectedBase, rec.baseName)) return false;
       if (fechaInicio && rec.fecha < fechaInicio) return false;
       if (fechaFin && rec.fecha > fechaFin) return false;
       return true;
     });
 
-    // Deduplicación inteligente en modo AMBAS (T.REAL tiene prioridad sobre OTP para la misma fecha+base cuando T.REAL tiene PAX)
-    const trealWithPaxKeys = new Set<string>();
-    if (dataSource === 'AMBAS') {
-      baseFiltered.forEach((rec) => {
-        if (rec.source === 'TREAL') {
-          const hasAnyPax = rec.rows.some((r) => !r.isGhost && (parsePax(r) ?? 0) > 0);
-          if (hasAnyPax) {
-            trealWithPaxKeys.add(`${rec.fecha}__${rec.baseName.toLowerCase().trim()}`);
-          }
-        }
-      });
-    }
+    // 1b. Comparativo Mensual (usa todo el histórico de la fuente + base seleccionada para ver en qué meses hay más pasaje)
+    const monthlyMap: Record<
+      string,
+      { ym: string; totalPax: number; totalAborx: number; corridas: number; dates: Set<string> }
+    > = {};
 
-    const effectiveRecords = baseFiltered.filter((rec) => {
-      if (dataSource === 'AMBAS' && rec.source === 'OTP') {
-        const key = `${rec.fecha}__${rec.baseName.toLowerCase().trim()}`;
-        if (trealWithPaxKeys.has(key)) return false;
-      }
+    dedupedAllDates
+      .filter((rec) => matchesSelectedBase(selectedBase, rec.baseName))
+      .forEach((rec) => {
+        const ym = rec.fecha.slice(0, 7);
+        if (!/^\d{4}-\d{2}$/.test(ym)) return;
+        const validRows = rec.rows.filter((r) => r && !r.isGhost && parseTimeMinutes(r.horario) !== null);
+        if (validRows.length === 0) return;
+
+        if (!monthlyMap[ym]) {
+          monthlyMap[ym] = { ym, totalPax: 0, totalAborx: 0, corridas: 0, dates: new Set() };
+        }
+        monthlyMap[ym].dates.add(rec.fecha);
+        validRows.forEach((row) => {
+          monthlyMap[ym].corridas += 1;
+          monthlyMap[ym].totalPax += parsePax(row) ?? 0;
+          monthlyMap[ym].totalAborx += parseAborx(row) ?? 0;
+        });
+      });
+
+    const monthlySummaries = Object.values(monthlyMap)
+      .sort((a, b) => a.ym.localeCompare(b.ym))
+      .map((m) => {
+        const daysCount = Math.max(1, m.dates.size);
+        return {
+          ym: m.ym,
+          label: formatMonthLabel(m.ym),
+          totalPax: m.totalPax,
+          totalAborx: m.totalAborx,
+          avgPaxDay: Math.round(m.totalPax / daysCount),
+          avgAborxDay: Math.round(m.totalAborx / daysCount),
+          daysCount: m.dates.size,
+          corridas: m.corridas,
+        };
+      });
+
+    const maxMonthTotalPax = Math.max(...monthlySummaries.map((m) => m.totalPax), 1);
+    const maxMonthAvgPax = Math.max(...monthlySummaries.map((m) => m.avgPaxDay), 1);
+    const strongestMonthTotal =
+      [...monthlySummaries].sort((a, b) => b.totalPax - a.totalPax)[0] || null;
+    const strongestMonthAvg =
+      [...monthlySummaries].sort((a, b) => b.avgPaxDay - a.avgPaxDay)[0] || null;
+
+    // 1c. Cierre diario de ABORX por Base (usa el rango de fechas activo sobre TODAS las bases de la fuente)
+    const periodAllBasesRecords = dedupedAllDates.filter((rec) => {
+      if (fechaInicio && rec.fecha < fechaInicio) return false;
+      if (fechaFin && rec.fecha > fechaFin) return false;
       return true;
     });
+
+    type BaseAborxAcc = {
+      base: string;
+      totalAborx: number;
+      totalPax: number;
+      dates: Set<string>;
+      latestDate: string;
+      latestAborx: number;
+      latestPax: number;
+    };
+
+    const baseAborxMap: Record<string, BaseAborxAcc> = {};
+    ABORX_BASES.forEach((b) => {
+      baseAborxMap[b] = {
+        base: b,
+        totalAborx: 0,
+        totalPax: 0,
+        dates: new Set(),
+        latestDate: '',
+        latestAborx: 0,
+        latestPax: 0,
+      };
+    });
+
+    const dailyClosingMap: Record<
+      string,
+      {
+        fecha: string;
+        dayName: string;
+        byBaseAborx: Record<string, number>;
+        byBasePax: Record<string, number>;
+        totalAborx: number;
+        totalPax: number;
+      }
+    > = {};
+
+    periodAllBasesRecords.forEach((rec) => {
+      const validRows = rec.rows.filter((r) => r && !r.isGhost && parseTimeMinutes(r.horario) !== null);
+      if (validRows.length === 0) return;
+
+      const rowAborxSum = validRows.reduce((acc, r) => acc + (parseAborx(r) ?? 0), 0);
+      const rowPaxSum = validRows.reduce((acc, r) => acc + (parsePax(r) ?? 0), 0);
+      const bName = rec.baseName;
+
+      if (!dailyClosingMap[rec.fecha]) {
+        dailyClosingMap[rec.fecha] = {
+          fecha: rec.fecha,
+          dayName: getDayNameFromISO(rec.fecha),
+          byBaseAborx: { Jardines: 0, 'Lagos 2': 0, 'Puente Mexiquense': 0 },
+          byBasePax: {},
+          totalAborx: 0,
+          totalPax: 0,
+        };
+      }
+      const dEntry = dailyClosingMap[rec.fecha];
+      dEntry.byBaseAborx[bName] = (dEntry.byBaseAborx[bName] || 0) + rowAborxSum;
+      dEntry.byBasePax[bName] = (dEntry.byBasePax[bName] || 0) + rowPaxSum;
+      dEntry.totalAborx += rowAborxSum;
+      dEntry.totalPax += rowPaxSum;
+
+      if (baseAborxMap[bName]) {
+        const acc = baseAborxMap[bName];
+        acc.totalAborx += rowAborxSum;
+        acc.totalPax += rowPaxSum;
+        acc.dates.add(rec.fecha);
+      }
+    });
+
+    const dailyClosingRows = Object.values(dailyClosingMap).sort((a, b) =>
+      b.fecha.localeCompare(a.fecha)
+    );
+
+    // Determinar último día con registro para cada base ABORX
+    ABORX_BASES.forEach((b) => {
+      const latestDay = dailyClosingRows.find(
+        (d) => (d.byBaseAborx[b] || 0) > 0 || (d.byBasePax[b] || 0) > 0
+      );
+      if (latestDay) {
+        baseAborxMap[b].latestDate = latestDay.fecha;
+        baseAborxMap[b].latestAborx = latestDay.byBaseAborx[b] || 0;
+        baseAborxMap[b].latestPax = latestDay.byBasePax[b] || 0;
+      }
+    });
+
+    const aborxBaseSummaries = ABORX_BASES.map((b) => {
+      const acc = baseAborxMap[b];
+      const days = acc.dates.size;
+      const avgAborxDay = days > 0 ? Math.round(acc.totalAborx / days) : 0;
+      const avgPaxDay = days > 0 ? Math.round(acc.totalPax / days) : 0;
+      const shareOfPaxPct = acc.totalPax > 0 ? Math.min(100, Math.round((acc.totalAborx / acc.totalPax) * 100)) : 0;
+      return {
+        base: b,
+        color: BASE_ACCENT_COLORS[b] || '#3b82f6',
+        totalAborx: acc.totalAborx,
+        totalPax: acc.totalPax,
+        daysCount: days,
+        avgAborxDay,
+        avgPaxDay,
+        shareOfPaxPct,
+        latestDate: acc.latestDate,
+        latestAborx: acc.latestAborx,
+        latestPax: acc.latestPax,
+      };
+    });
+
+    const totalAborxFiltered = effectiveRecords.reduce((acc, rec) => {
+      const dayName = getDayNameFromISO(rec.fecha);
+      if (selectedDay !== 'TODOS' && selectedDay !== dayName) return acc;
+      return (
+        acc +
+        rec.rows.reduce((s, r) => {
+          if (!r || r.isGhost || parseTimeMinutes(r.horario) === null) return s;
+          return s + (parseAborx(r) ?? 0);
+        }, 0)
+      );
+    }, 0);
 
     // 2. Estructuras globales por día de la semana (para tarjetas de Lun-Dom y Heatmap)
     type HourBucket = {
@@ -783,11 +1017,15 @@ export function Estadisticas() {
       },
     };
 
+    const avgAborxPerDay = hasAnyData ? Math.round(totalAborxFiltered / sampledDaysCount) : 0;
+
     return {
       hasAnyData,
       sampledDaysCount: activeDatesSet.size,
       tablesAnalyzed: effectiveRecords.length,
       totalPaxFiltered,
+      totalAborxFiltered,
+      avgAborxPerDay,
       totalCorridasFiltered,
       avgPaxPerDay,
       avgCorridasPerDay,
@@ -812,6 +1050,13 @@ export function Estadisticas() {
       heatmapMatrix,
       heatmapMax,
       shiftBreakdown,
+      monthlySummaries,
+      maxMonthTotalPax,
+      maxMonthAvgPax,
+      strongestMonthTotal,
+      strongestMonthAvg,
+      aborxBaseSummaries,
+      dailyClosingRows,
     };
   }, [allRecords, unidadesCapMap, dataSource, selectedBase, selectedDay, fechaInicio, fechaFin, slotInterval]);
 
@@ -833,6 +1078,222 @@ export function Estadisticas() {
 
   const intervalLabel = slotInterval === 60 ? '1 hora' : `${slotInterval} min`;
   const intervalShort = slotInterval === 60 ? '1h' : `${slotInterval}m`;
+
+  const renderMonthlyAndAborxPanels = (showFullDailyTable = false) => {
+    const activeStrongestMonth =
+      monthlyMetric === 'total' ? logistics.strongestMonthTotal : logistics.strongestMonthAvg;
+    const maxMonthBar =
+      monthlyMetric === 'total' ? logistics.maxMonthTotalPax : logistics.maxMonthAvgPax;
+    const dailyRowsToShow = showFullDailyTable
+      ? logistics.dailyClosingRows
+      : logistics.dailyClosingRows.slice(0, 10);
+
+    return (
+      <div className="simple-insights-stack">
+        {/* PANEL 1: CIERRE DIARIO DE ABORX POR BASE */}
+        <div className="chart-panel">
+          <div className="chart-header" style={{ marginBottom: '1rem' }}>
+            <div>
+              <h3>
+                <UserPlus size={19} color="#a855f7" />
+                ABORX al Final del Día por Base
+              </h3>
+              <p>
+                Pasajeros que abordan en cada parada intermedia (<strong>Jardines</strong>, <strong>Lagos 2</strong> y <strong>Puente Mexiquense</strong>).
+              </p>
+            </div>
+            {!showFullDailyTable && logistics.dailyClosingRows.length > 10 && (
+              <button
+                className="stats-time-btn active"
+                onClick={() => setViewMode('mesesAborx')}
+              >
+                Ver todos los días ({logistics.dailyClosingRows.length})
+              </button>
+            )}
+          </div>
+
+          <div className="aborx-bases-grid">
+            {logistics.aborxBaseSummaries.map((b) => (
+              <div
+                key={b.base}
+                className={`aborx-base-card ${matchesSelectedBase(selectedBase, b.base) && selectedBase !== 'TODAS' ? 'active' : ''}`}
+                style={{ borderTopColor: b.color }}
+                onClick={() =>
+                  setSelectedBase(
+                    selectedBase.toLowerCase() === b.base.toLowerCase()
+                      ? 'TODAS'
+                      : b.base.toUpperCase()
+                  )
+                }
+                title={`Filtrar estadísticas por ${b.base}`}
+              >
+                <div className="aborx-base-head">
+                  <span className="aborx-base-name" style={{ color: b.color }}>
+                    {b.base}
+                  </span>
+                  <span className="aborx-base-days">
+                    {b.daysCount} {b.daysCount === 1 ? 'día' : 'días'}
+                  </span>
+                </div>
+
+                <div className="aborx-base-main">
+                  {b.avgAborxDay.toLocaleString()}
+                  <span>aborx/día prom.</span>
+                </div>
+
+                <div className="aborx-base-metrics">
+                  <div>
+                    <small>Último cierre{b.latestDate ? ` (${formatDateShortES(b.latestDate)})` : ''}</small>
+                    <strong>{b.latestDate ? `${b.latestAborx.toLocaleString()} aborx` : '--'}</strong>
+                  </div>
+                  <div>
+                    <small>Total periodo</small>
+                    <strong>{b.totalAborx.toLocaleString()}</strong>
+                  </div>
+                  <div>
+                    <small>% sobre PAX</small>
+                    <strong>{b.shareOfPaxPct}%</strong>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="heatmap-scroll" style={{ marginTop: '1rem' }}>
+            <table className="logistics-detail-table aborx-daily-table">
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left' }}>Fecha</th>
+                  <th>Día</th>
+                  <th style={{ color: '#a855f7' }}>Jardines (ABORX)</th>
+                  <th style={{ color: '#3b82f6' }}>Lagos 2 (ABORX)</th>
+                  <th style={{ color: '#f43f5e' }}>Puente Mex. (ABORX)</th>
+                  <th>Total ABORX Día</th>
+                  <th>Total PAX Día</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dailyRowsToShow.map((row) => (
+                  <tr key={row.fecha}>
+                    <td style={{ textAlign: 'left', fontWeight: 700 }}>{formatDateShortES(row.fecha)}</td>
+                    <td>{SHORT_DAYS[row.dayName] || row.dayName}</td>
+                    <td>
+                      <strong style={{ color: (row.byBaseAborx['Jardines'] || 0) > 0 ? '#c084fc' : 'var(--text-muted)' }}>
+                        {(row.byBaseAborx['Jardines'] || 0).toLocaleString()}
+                      </strong>
+                    </td>
+                    <td>
+                      <strong style={{ color: (row.byBaseAborx['Lagos 2'] || 0) > 0 ? '#60a5fa' : 'var(--text-muted)' }}>
+                        {(row.byBaseAborx['Lagos 2'] || 0).toLocaleString()}
+                      </strong>
+                    </td>
+                    <td>
+                      <strong style={{ color: (row.byBaseAborx['Puente Mexiquense'] || 0) > 0 ? '#fb7185' : 'var(--text-muted)' }}>
+                        {(row.byBaseAborx['Puente Mexiquense'] || 0).toLocaleString()}
+                      </strong>
+                    </td>
+                    <td>
+                      <span className="aborx-total-pill">{row.totalAborx.toLocaleString()}</span>
+                    </td>
+                    <td>
+                      <strong>{row.totalPax.toLocaleString()}</strong> pax
+                    </td>
+                  </tr>
+                ))}
+                {dailyRowsToShow.length === 0 && (
+                  <tr>
+                    <td colSpan={7} style={{ padding: '1.5rem', color: 'var(--text-muted)' }}>
+                      Sin cierres diarios registrados en el rango de fechas actual.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* PANEL 2: ¿EN QUÉ MESES HAY MÁS PASAJE? */}
+        <div className="chart-panel">
+          <div className="chart-header" style={{ marginBottom: '1rem' }}>
+            <div>
+              <h3>
+                <Award size={19} color="#10b981" />
+                Pasaje por Mes — ¿En qué meses hay más pasaje? ({selectedBase})
+              </h3>
+              <p>
+                Comparativo histórico de todos los meses registrados.
+                {activeStrongestMonth && (
+                  <>
+                    {' '}Mes más fuerte:{' '}
+                    <strong style={{ color: '#10b981' }}>
+                      {activeStrongestMonth.label} (
+                      {monthlyMetric === 'total'
+                        ? `${activeStrongestMonth.totalPax.toLocaleString()} pax`
+                        : `${activeStrongestMonth.avgPaxDay.toLocaleString()} pax/día`}
+                      )
+                    </strong>
+                    .
+                  </>
+                )}
+              </p>
+            </div>
+
+            <div className="stats-time-pills">
+              <button
+                className={`stats-time-btn ${monthlyMetric === 'total' ? 'active' : ''}`}
+                onClick={() => setMonthlyMetric('total')}
+              >
+                Total del Mes
+              </button>
+              <button
+                className={`stats-time-btn ${monthlyMetric === 'promedio' ? 'active' : ''}`}
+                onClick={() => setMonthlyMetric('promedio')}
+              >
+                Promedio / Día
+              </button>
+            </div>
+          </div>
+
+          {logistics.monthlySummaries.length === 0 ? (
+            <div className="empty-state-box">Aún no hay registros históricos suficientes para comparar meses.</div>
+          ) : (
+            <div className="monthly-bars-grid">
+              {logistics.monthlySummaries.map((m) => {
+                const value = monthlyMetric === 'total' ? m.totalPax : m.avgPaxDay;
+                const pct = Math.max(8, Math.round((value / maxMonthBar) * 100));
+                const isBest = activeStrongestMonth?.ym === m.ym && value > 0;
+                return (
+                  <div key={m.ym} className={`monthly-row ${isBest ? 'is-best' : ''}`}>
+                    <div className="monthly-row-label">
+                      <strong>{m.label}</strong>
+                      <small>{m.daysCount} días</small>
+                    </div>
+                    <div className="monthly-bar-track">
+                      <div
+                        className={`monthly-bar-fill ${isBest ? 'best' : ''}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="monthly-row-values">
+                      <strong>
+                        {value.toLocaleString()} {monthlyMetric === 'total' ? 'pax' : 'pax/día'}
+                      </strong>
+                      <small>
+                        {monthlyMetric === 'total'
+                          ? `${m.avgPaxDay.toLocaleString()} pax/día`
+                          : `Total ${m.totalPax.toLocaleString()} pax`}
+                        {m.totalAborx > 0 ? ` · ${m.totalAborx.toLocaleString()} aborx` : ''}
+                      </small>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const renderSlot20Matrix = (compact = false) => {
     const filteredRows = logistics.hourly20MinRows.filter((row) => {
@@ -911,7 +1372,7 @@ export function Estadisticas() {
           <div className="bus-tip-banner">
             <AlertTriangle size={16} color="#f59e0b" />
             <span>
-              Estás viendo <strong>TODAS LAS BASES sumadas</strong>. Selecciona una base específica arriba (<strong>Indios Verdes</strong>, <strong>Lagos 2</strong> o <strong>Nuevos Paseos</strong>) para medir con precisión si se llena una unidad de 30–36 lugares saliendo de una sola terminal.
+              Estás viendo <strong>TODAS LAS BASES sumadas</strong>. Selecciona una base específica arriba (<strong>Nuevos Paseos</strong>, <strong>Jardines</strong>, <strong>Lagos 2</strong>, <strong>Puente Mexiquense</strong> o <strong>Indios Verdes</strong>) para medir con precisión si se llena una unidad de 30–36 lugares saliendo de una sola terminal.
             </span>
           </div>
         )}
@@ -1044,9 +1505,11 @@ export function Estadisticas() {
             <span>Base:</span>
             <select value={selectedBase} onChange={(e) => setSelectedBase(e.target.value)}>
               <option value="TODAS">TODAS LAS BASES</option>
-              <option value="INDIOS VERDES">INDIOS VERDES</option>
-              <option value="LAGOS 2">LAGOS 2</option>
               <option value="NUEVOS PASEOS">NUEVOS PASEOS</option>
+              <option value="JARDINES">JARDINES</option>
+              <option value="LAGOS 2">LAGOS 2</option>
+              <option value="PUENTE MEXIQUENSE">PUENTE MEXIQUENSE</option>
+              <option value="INDIOS VERDES">INDIOS VERDES</option>
             </select>
           </div>
 
@@ -1170,7 +1633,14 @@ export function Estadisticas() {
             className={`stats-time-btn ${viewMode === 'resumen' ? 'active' : ''}`}
           >
             <BarChart3 size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
-            Horas Pico y Muertas
+            Resumen
+          </button>
+          <button
+            onClick={() => setViewMode('mesesAborx')}
+            className={`stats-time-btn ${viewMode === 'mesesAborx' ? 'active' : ''}`}
+          >
+            <Award size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
+            Meses y ABORX
           </button>
           <button
             onClick={() => setViewMode('turnos20')}
@@ -1184,14 +1654,14 @@ export function Estadisticas() {
             className={`stats-time-btn ${viewMode === 'heatmap' ? 'active' : ''}`}
           >
             <Grid size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
-            Mapa Día × Hora
+            Día × Hora
           </button>
           <button
             onClick={() => setViewMode('tabla')}
             className={`stats-time-btn ${viewMode === 'tabla' ? 'active' : ''}`}
           >
             <TableIcon size={14} style={{ marginRight: 5, verticalAlign: 'middle' }} />
-            Tabla Logística
+            Tabla
           </button>
         </div>
       </div>
@@ -1217,6 +1687,9 @@ export function Estadisticas() {
             <span>
               <strong>{logistics.avgCorridasPerDay}</strong> salidas prom/día · Acumulado:{' '}
               <strong>{logistics.totalPaxFiltered.toLocaleString()}</strong> pax
+              {logistics.totalAborxFiltered > 0 && (
+                <> · ABORX: <strong style={{ color: '#c084fc' }}>{logistics.avgAborxPerDay}/día</strong></>
+              )}
             </span>
           </div>
         </div>
@@ -1349,10 +1822,12 @@ export function Estadisticas() {
       </div>
 
       {/* =====================================================================
-          VISTA 1: RESUMEN POR DÍA + GRÁFICO HORARIO + VENTANAS DE 30 MINUTOS
+          VISTA 1: RESUMEN (MESES + ABORX DIARIO + DÍAS + CURVA HORARIA + LAPSOS)
          ===================================================================== */}
       {viewMode === 'resumen' && (
         <>
+          {renderMonthlyAndAborxPanels(false)}
+
           {/* TARJETAS COMPARATIVAS POR DÍA DE LA SEMANA (CLICABLES) */}
           <div className="chart-panel">
             <div className="chart-header" style={{ marginBottom: '1.1rem' }}>
@@ -1649,6 +2124,11 @@ export function Estadisticas() {
           </div>
         </>
       )}
+
+      {/* =====================================================================
+          VISTA DEDICADA: MESES CON MÁS PASAJE + CIERRE DIARIO DE ABORX POR BASE
+         ===================================================================== */}
+      {viewMode === 'mesesAborx' && renderMonthlyAndAborxPanels(true)}
 
       {/* =====================================================================
           VISTA 2: PLANEADOR DEDICADO DE TURNOS (15 / 20 / 30 MIN · 30-36 LUGARES)

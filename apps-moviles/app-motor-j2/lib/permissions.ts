@@ -10,7 +10,7 @@ export const isAdmin = async (): Promise<boolean> => {
     const levelStr = await AsyncStorage.getItem('apolo11_user_level');
     const level = levelStr ? parseInt(levelStr) : 0;
 
-    if (role === 'admin' || level >= 10) return true;
+    if (role === 'admin' || level >= 9) return true;
     
     return false;
   } catch (e) {

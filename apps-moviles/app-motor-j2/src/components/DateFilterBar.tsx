@@ -3,7 +3,14 @@ import { View, Text, TouchableOpacity, Modal, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 
-export const BASES_LIST = ['Todas', 'Nuevos Paseos', 'Indios Verdes', 'Lagos 2'];
+export const BASES_LIST = [
+  'Todas',
+  'Nuevos Paseos',
+  'Jardines',
+  'Lagos 2',
+  'Puente Mexiquense',
+  'Indios Verdes',
+];
 
 const MONTH_NAMES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',

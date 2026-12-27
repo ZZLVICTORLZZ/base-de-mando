@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Key, Eye, Edit3, Plus, Save, ArrowLeft, X, Smartphone, Monitor, UserCheck } from 'lucide-react';
+import { Key, Eye, EyeOff, Edit3, Plus, Save, ArrowLeft, X, Smartphone, Monitor, UserCheck, Lock } from 'lucide-react';
 import { supabase } from '../core/supabaseClient';
 import { createClient } from '@supabase/supabase-js';
 
@@ -16,6 +16,10 @@ export const TabAccesos = ({ onBack, canEdit }: { onBack: () => void; canEdit?: 
   const [roles, setRoles] = useState<any[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<any>({});
+  const [editNewPassword, setEditNewPassword] = useState('');
+  const [showEditPassword, setShowEditPassword] = useState(true);
+  const [showNewPassword, setShowNewPassword] = useState(true);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [newUserForm, setNewUserForm] = useState({
@@ -37,6 +41,8 @@ export const TabAccesos = ({ onBack, canEdit }: { onBack: () => void; canEdit?: 
 
   const handleEdit = (perfil: any) => {
     setEditingId(perfil.id);
+    setEditNewPassword('');
+    setShowEditPassword(true);
     setEditForm({
       ...perfil,
       username: perfil.username || '',
@@ -48,6 +54,13 @@ export const TabAccesos = ({ onBack, canEdit }: { onBack: () => void; canEdit?: 
   };
 
   const handleSave = async () => {
+    const trimmedNewPass = editNewPassword.trim();
+    if (trimmedNewPass && trimmedNewPass.length < 6) {
+      alert('La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+
+    setSavingEdit(true);
     try {
       const { error } = await supabase
         .from('profiles')
@@ -65,13 +78,49 @@ export const TabAccesos = ({ onBack, canEdit }: { onBack: () => void; canEdit?: 
       if (error) {
         alert('Error de guardado: ' + error.message);
         console.error('Update error:', error);
+        setSavingEdit(false);
         return;
       }
 
+      if (trimmedNewPass && editingId) {
+        const { data: authData } = await supabase.auth.getUser();
+        const isSelf = authData?.user?.id === editingId;
+
+        if (isSelf) {
+          const { error: selfErr } = await supabase.auth.updateUser({ password: trimmedNewPass });
+          if (selfErr) {
+            alert('Perfil guardado, pero hubo un error al cambiar tu contraseña: ' + selfErr.message);
+            setSavingEdit(false);
+            return;
+          }
+        } else {
+          const { error: passErr } = await supabase.rpc('admin_update_user_password', {
+            target_user_id: editingId,
+            new_password: trimmedNewPass
+          });
+          if (passErr) {
+            const msg = passErr.message || '';
+            if (msg.includes('admin_update_user_password') || msg.includes('Could not find the function')) {
+              alert(
+                'Los datos del perfil se guardaron, pero falta activar la función SQL de cambio de contraseña en Supabase.\n\nEjecuta una sola vez el script "supabase/admin_update_password.sql" en Supabase -> SQL Editor.'
+              );
+            } else {
+              alert('Perfil guardado, pero no se pudo cambiar la contraseña: ' + msg);
+            }
+            setSavingEdit(false);
+            return;
+          }
+        }
+        alert('Cambios y nueva contraseña guardados con éxito.');
+      }
+
       setEditingId(null);
+      setEditNewPassword('');
       fetchData();
     } catch (error) {
       console.error(error);
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -241,7 +290,23 @@ export const TabAccesos = ({ onBack, canEdit }: { onBack: () => void; canEdit?: 
                   </div>
                   <div>
                     <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '14px', marginBottom: '8px' }}>Contraseña (Min. 6 car.)</label>
-                    <input type="password" value={newUserForm.password} onChange={e => setNewUserForm({...newUserForm, password: e.target.value})} style={{ width: '100%', padding: '14px', background: 'var(--surface-color)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', borderRadius: '8px', fontSize: '16px' }} />
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        value={newUserForm.password}
+                        onChange={e => setNewUserForm({...newUserForm, password: e.target.value})}
+                        placeholder="Escribe la contraseña..."
+                        style={{ width: '100%', padding: '14px 48px 14px 14px', background: 'var(--surface-color)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', borderRadius: '8px', fontSize: '16px' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword(v => !v)}
+                        title={showNewPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                        style={{ position: 'absolute', right: '10px', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        {showNewPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -320,9 +385,34 @@ export const TabAccesos = ({ onBack, canEdit }: { onBack: () => void; canEdit?: 
               </div>
             </div>
 
-            <div style={{ marginBottom: '20px' }}>
-              <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '14px', marginBottom: '8px' }}>Correo Electrónico (Solo Lectura)</label>
-              <input type="email" value={editForm.email || 'No registrado'} readOnly style={{ width: '100%', padding: '12px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--glass-border)', color: 'var(--text-muted)', borderRadius: '8px', fontSize: '16px', cursor: 'not-allowed' }} />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '14px', marginBottom: '8px' }}>Correo Electrónico (Solo Lectura)</label>
+                <input type="email" value={editForm.email || 'No registrado'} readOnly style={{ width: '100%', padding: '12px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--glass-border)', color: 'var(--text-muted)', borderRadius: '8px', fontSize: '15px', cursor: 'not-allowed' }} />
+              </div>
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--primary)', fontSize: '14px', fontWeight: 600, marginBottom: '8px' }}>
+                  <Lock size={14} /> Cambiar Contraseña (Opcional · Mín. 6 car.)
+                </label>
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <input
+                    type={showEditPassword ? 'text' : 'password'}
+                    value={editNewPassword}
+                    onChange={e => setEditNewPassword(e.target.value)}
+                    placeholder="Dejar vacío para no cambiarla"
+                    autoComplete="new-password"
+                    style={{ width: '100%', padding: '12px 44px 12px 12px', background: 'var(--bg-color)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', borderRadius: '8px', fontSize: '15px' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditPassword(v => !v)}
+                    title={showEditPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    style={{ position: 'absolute', right: '8px', background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    {showEditPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div style={{ marginBottom: '20px' }}>
@@ -369,9 +459,9 @@ export const TabAccesos = ({ onBack, canEdit }: { onBack: () => void; canEdit?: 
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid var(--glass-border)', paddingTop: '20px' }}>
-              <button onClick={() => setEditingId(null)} style={{ background: 'var(--bg-color)', color: 'var(--text-main)', border: '1px solid var(--glass-border)', padding: '12px 24px', borderRadius: '6px', cursor: 'pointer', fontSize: '14px', fontWeight: 500 }}>Descartar</button>
-              <button onClick={handleSave} style={{ background: 'var(--primary)', color: '#fff', border: 'none', padding: '12px 24px', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Save size={18}/> Guardar Cambios
+              <button onClick={() => setEditingId(null)} disabled={savingEdit} style={{ background: 'var(--bg-color)', color: 'var(--text-main)', border: '1px solid var(--glass-border)', padding: '12px 24px', borderRadius: '6px', cursor: 'pointer', fontSize: '14px', fontWeight: 500 }}>Descartar</button>
+              <button onClick={handleSave} disabled={savingEdit} style={{ background: 'var(--primary)', color: '#fff', border: 'none', padding: '12px 24px', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px', opacity: savingEdit ? 0.7 : 1 }}>
+                <Save size={18}/> {savingEdit ? 'Guardando...' : 'Guardar Cambios'}
               </button>
             </div>
           </div>

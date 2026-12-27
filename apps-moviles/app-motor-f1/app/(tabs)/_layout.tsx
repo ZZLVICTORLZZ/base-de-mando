@@ -1,46 +1,63 @@
 import { Tabs } from 'expo-router';
-import { Home, Calendar, User } from 'lucide-react-native';
+import { Calendar, ClipboardCheck, ClipboardList, Wallet, Settings } from 'lucide-react-native';
+import { useTheme } from '../../src/theme/ThemeContext';
 
 export default function TabLayout() {
+  const { theme } = useTheme();
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: '#0f172a',
-          borderTopColor: '#334155',
-          height: 60,
+          backgroundColor: theme.tabBg,
+          borderTopColor: theme.tabBorder,
+          borderTopWidth: 1,
+          height: 64,
           paddingBottom: 10,
-          paddingTop: 10,
+          paddingTop: 8,
         },
-        tabBarActiveTintColor: '#3b82f6',
-        tabBarInactiveTintColor: '#64748b',
-      }}>
+        tabBarActiveTintColor: theme.tabActive,
+        tabBarInactiveTintColor: theme.tabInactive,
+        tabBarLabelStyle: {
+          fontSize: 10.5,
+          fontWeight: '700',
+        },
+      }}
+    >
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Inicio',
-          tabBarIcon: ({ color, size }) => (
-            <Home size={size} color={color} />
-          ),
+          title: 'Rol del Día',
+          tabBarIcon: ({ color, size }) => <Calendar size={size - 2} color={color} />,
         }}
       />
       <Tabs.Screen
-        name="rol"
+        name="asistencia"
         options={{
-          title: 'Mi Rol',
-          tabBarIcon: ({ color, size }) => (
-            <Calendar size={size} color={color} />
-          ),
+          title: 'Asistencia',
+          tabBarIcon: ({ color, size }) => <ClipboardCheck size={size - 2} color={color} />,
         }}
       />
       <Tabs.Screen
-        name="perfil"
+        name="registro"
         options={{
-          title: 'Perfil',
-          tabBarIcon: ({ color, size }) => (
-            <User size={size} color={color} />
-          ),
+          title: 'Registro',
+          tabBarIcon: ({ color, size }) => <ClipboardList size={size - 2} color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="cuentas"
+        options={{
+          title: 'Cuentas',
+          tabBarIcon: ({ color, size }) => <Wallet size={size - 2} color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="ajustes"
+        options={{
+          title: 'Ajustes',
+          tabBarIcon: ({ color, size }) => <Settings size={size - 2} color={color} />,
         }}
       />
     </Tabs>

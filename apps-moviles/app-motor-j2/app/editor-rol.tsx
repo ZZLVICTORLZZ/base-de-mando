@@ -12,6 +12,21 @@ import * as Sharing from 'expo-sharing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../src/services/supabaseClient';
 
+interface GuardiaItem {
+  id: string;
+  eco: string;
+  ruta: 'MEX' | 'REY';
+  nota?: string;
+}
+
+interface EspecialItem {
+  id: string;
+  eco: string;
+  horario: string;
+  ruta: 'MEX' | 'REY';
+  nota?: string;
+}
+
 const getLocalDateISO = (d: Date = new Date()) => {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -130,6 +145,25 @@ export default function EditorRolScreen() {
   const [lastSavedTime, setLastSavedTime] = useState<string>('');
   const [activeRolId, setActiveRolId] = useState<string | null>((rId as string) || null);
 
+  // Notas flotantes: Guardias y Horarios Especiales
+  const [guardias, setGuardias] = useState<GuardiaItem[]>([]);
+  const [especiales, setEspeciales] = useState<EspecialItem[]>([]);
+  const [notasModalVisible, setNotasModalVisible] = useState(false);
+  const [notasTab, setNotasTab] = useState<'guardias' | 'especiales'>('guardias');
+  const [newGuardiaEco, setNewGuardiaEco] = useState('');
+  const [newGuardiaRuta, setNewGuardiaRuta] = useState<'MEX' | 'REY'>('MEX');
+  const [newGuardiaNota, setNewGuardiaNota] = useState('');
+  const [newEspecialEco, setNewEspecialEco] = useState('');
+  const [newEspecialHora, setNewEspecialHora] = useState('');
+  const [newEspecialRuta, setNewEspecialRuta] = useState<'MEX' | 'REY'>('MEX');
+  const [newEspecialNota, setNewEspecialNota] = useState('');
+
+  const buildPersistRows = (turnRows: any[], gList: GuardiaItem[], eList: EspecialItem[]) => {
+    const cleanTurns = (turnRows || []).filter((r) => r && !r.__rolMeta);
+    if (gList.length === 0 && eList.length === 0) return cleanTurns;
+    return [...cleanTurns, { __rolMeta: true, guardias: gList, especiales: eList }];
+  };
+
   // Novedades RD: Clonación
   const [cloneModalVisible, setCloneModalVisible] = useState(false);
   const [pastRoles, setPastRoles] = useState<any[]>([]);
@@ -163,6 +197,7 @@ export default function EditorRolScreen() {
         frec: f.frecuencia || '',
         horario: f.hora_paso ? f.hora_paso.substring(0,5) : '',
         eco: '', // Limpiar ECOs para el nuevo día
+        ruta: 'MEX',
         highlightColor: f.row_color_hex || null
       }));
       setRows(clonedRows);
@@ -201,7 +236,7 @@ export default function EditorRolScreen() {
       await performAutoSave();
     }, 2500);
     return () => clearTimeout(timer);
-  }, [rows]);
+  }, [rows, guardias, especiales]);
 
   const performAutoSave = async () => {
     if (isReadOnly || loading || rows.length === 0) return;
@@ -210,9 +245,10 @@ export default function EditorRolScreen() {
       if (!currentUser || currentUser.toLowerCase() === 'tablerista') {
         currentUser = 'Emiliano';
       }
+      const rowsToSave = buildPersistRows(rows, guardias, especiales);
       const targetId = activeRolId || (rId as string);
       if (targetId) {
-        await supabase.from('roles_del_dia').update({ rows: rows }).eq('id', targetId);
+        await supabase.from('roles_del_dia').update({ rows: rowsToSave }).eq('id', targetId);
         setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       } else if (actualPId) {
         let fechaBd = fechaStr || getLocalDateISO();
@@ -222,7 +258,7 @@ export default function EditorRolScreen() {
         }
         const newRol = {
           plantilla_base_id: actualPId,
-          rows: rows,
+          rows: rowsToSave,
           creado_por: `[ROL] ${currentUser}`,
           fecha: fechaBd
         };
@@ -251,7 +287,14 @@ export default function EditorRolScreen() {
       return;
     }
     setPlantillaName(data.plantillas_predeterminadas?.name || 'Rol Sin Plantilla');
-    setRows(data.rows || []);
+    const rawRows = Array.isArray(data.rows) ? data.rows : [];
+    const meta = rawRows.find((r: any) => r && r.__rolMeta);
+    const turnRows = rawRows
+      .filter((r: any) => r && !r.__rolMeta)
+      .map((r: any) => ({ ...r, ruta: r.ruta === 'REY' ? 'REY' : 'MEX' }));
+    setRows(turnRows);
+    setGuardias(Array.isArray(meta?.guardias) ? meta.guardias : []);
+    setEspeciales(Array.isArray(meta?.especiales) ? meta.especiales : []);
     setLoading(false);
   };
 
@@ -263,7 +306,12 @@ export default function EditorRolScreen() {
       return;
     }
     setPlantillaName(data.name);
-    setRows(data.rows || []);
+    const turnRows = (Array.isArray(data.rows) ? data.rows : [])
+      .filter((r: any) => r && !r.__rolMeta)
+      .map((r: any) => ({ ...r, ruta: r.ruta === 'REY' ? 'REY' : 'MEX' }));
+    setRows(turnRows);
+    setGuardias([]);
+    setEspeciales([]);
     setLoading(false);
   };
 
@@ -311,6 +359,58 @@ export default function EditorRolScreen() {
     if (isReadOnly) return;
     const clean = text.replace(/[^0-9]/g, '');
     setRows(prev => prev.map(r => r.id === id ? { ...r, eco: clean } : r));
+  };
+
+  const handleToggleRuta = (id: string) => {
+    if (isReadOnly) return;
+    setRows(prev => prev.map(r => r.id === id ? { ...r, ruta: r.ruta === 'REY' ? 'MEX' : 'REY' } : r));
+  };
+
+  const handleAddGuardia = () => {
+    const cleanEco = newGuardiaEco.replace(/[^0-9]/g, '').trim();
+    if (!cleanEco) {
+      Alert.alert('ECO requerido', 'Ingresa el número económico de la unidad de guardia.');
+      return;
+    }
+    setGuardias(prev => [
+      ...prev,
+      {
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
+        eco: cleanEco,
+        ruta: newGuardiaRuta,
+        nota: newGuardiaNota.trim() || undefined,
+      },
+    ]);
+    setNewGuardiaEco('');
+    setNewGuardiaNota('');
+  };
+
+  const handleAddEspecial = () => {
+    const cleanEco = newEspecialEco.replace(/[^0-9]/g, '').trim();
+    let horaFormatted = newEspecialHora.trim();
+    const digits = horaFormatted.replace(/[^0-9]/g, '');
+    if (!horaFormatted.includes(':') && digits.length === 4) {
+      horaFormatted = `${digits.slice(0, 2)}:${digits.slice(2, 4)}`;
+    } else if (!horaFormatted.includes(':') && digits.length === 3) {
+      horaFormatted = `0${digits.slice(0, 1)}:${digits.slice(1, 3)}`;
+    }
+    if (!cleanEco || !horaFormatted) {
+      Alert.alert('Datos requeridos', 'Ingresa el horario especial y el número económico (ECO).');
+      return;
+    }
+    setEspeciales(prev => [
+      ...prev,
+      {
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
+        eco: cleanEco,
+        horario: horaFormatted,
+        ruta: newEspecialRuta,
+        nota: newEspecialNota.trim() || undefined,
+      },
+    ]);
+    setNewEspecialEco('');
+    setNewEspecialHora('');
+    setNewEspecialNota('');
   };
 
   const handleUpdateField = (id: string, field: 'frec' | 'horario', text: string) => {
@@ -402,7 +502,8 @@ export default function EditorRolScreen() {
         no: 0,
         frec: prevFrec,
         horario: '--:--', 
-        eco: ''
+        eco: '',
+        ruta: 'MEX'
       };
       const newRows = [...prevRows];
       newRows.splice(index + 1, 0, newRow);
@@ -420,7 +521,8 @@ export default function EditorRolScreen() {
         no: (lastRow?.no || 0) + 1,
         frec: prevFrec,
         horario: '--:--', 
-        eco: ''
+        eco: '',
+        ruta: 'MEX'
       };
       return calculateTimes([...prevRows, newRow], Math.max(0, prevRows.length - 1), 'frec');
     });
@@ -429,11 +531,12 @@ export default function EditorRolScreen() {
   const handleSaveRol = async () => {
     setSaving(true);
     let errorObj = null;
+    const rowsToSave = buildPersistRows(rows, guardias, especiales);
     const targetId = activeRolId || (rId as string);
 
     if (targetId) {
       // Estamos editando un rol existente
-      const { error } = await supabase.from('roles_del_dia').update({ rows: rows }).eq('id', targetId);
+      const { error } = await supabase.from('roles_del_dia').update({ rows: rowsToSave }).eq('id', targetId);
       errorObj = error;
     } else {
       let fechaBd = fechaStr || getLocalDateISO();
@@ -446,7 +549,7 @@ export default function EditorRolScreen() {
 
       const newRol = {
         plantilla_base_id: actualPId,
-        rows: rows,
+        rows: rowsToSave,
         creado_por: 'Tablerista (Motor J2)',
         fecha: fechaBd
       };
@@ -498,6 +601,8 @@ export default function EditorRolScreen() {
       fechaStr: new Date().toLocaleDateString('es-MX'),
       baseColor: '#0033A0',
       rows,
+      guardias,
+      especiales,
     };
 
     if (Platform.OS === 'web') {
@@ -564,10 +669,11 @@ export default function EditorRolScreen() {
 
         {!isExporting && (
           <View style={[styles.tableHeader, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
-            <Text style={[styles.th, { flex: 0.4, color: theme.textMuted }]}>NO.</Text>
-            <Text style={[styles.th, { flex: 0.9, color: theme.textMuted }]}>FREC.</Text>
-            <Text style={[styles.th, { flex: 1.4, color: theme.textMuted }]}>HORARIO</Text>
-            <Text style={[styles.th, { flex: 1.1, color: theme.text }]}>ECO</Text>
+            <Text style={[styles.th, { flex: 0.38, color: theme.textMuted }]}>NO.</Text>
+            <Text style={[styles.th, { flex: 0.72, color: theme.textMuted }]}>FREC.</Text>
+            <Text style={[styles.th, { flex: 1.2, color: theme.textMuted }]}>HORARIO</Text>
+            <Text style={[styles.th, { flex: 0.95, color: theme.text }]}>ECO</Text>
+            <Text style={[styles.th, { flex: 0.78, color: theme.textMuted }]}>RUTA</Text>
           </View>
         )}
         {isExporting ? (
@@ -591,48 +697,150 @@ export default function EditorRolScreen() {
                         </View>
                       </View>
 
-                      {/* 2 Columnas (Corte en Turno 25) */}
-                      <View style={{ flexDirection: 'row', gap: 40 }}>
-                        
-                        {/* Columna Izquierda (1-25) */}
-                        <View style={{ flex: 1 }}>
-                          <View style={{ flexDirection: 'row', backgroundColor: '#88D8C0', borderBottomWidth: 2, borderColor: theme.text, paddingVertical: 8, marginBottom: 8 }}>
-                            <Text style={{ flex: 0.5, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>NO.</Text>
-                            <Text style={{ flex: 1, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>FREC.</Text>
-                            <Text style={{ flex: 1.2, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>HORARIO</Text>
-                            <Text style={{ flex: 1.5, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>ECO</Text>
-                          </View>
-                          {rows.slice(0, 25).map((row) => (
-                            <View key={row.id} style={{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: theme.border, paddingVertical: 10 }}>
-                              <Text style={{ flex: 0.5, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center', borderRightWidth: 1, borderColor: theme.border }}>{row.no}</Text>
-                              <Text style={{ flex: 1, color: '#000080', fontSize: 18, textAlign: 'center', fontWeight: 'bold' }}>{row.frec}</Text>
-                              <Text style={{ flex: 1.2, color: '#000080', fontSize: 20, textAlign: 'center', fontWeight: 'bold' }}>{row.horario}</Text>
-                              <Text style={{ flex: 1.5, color: '#0f172a', fontSize: 20, textAlign: 'center', fontWeight: 'bold' }}>{row.eco || '-'}</Text>
-                            </View>
-                          ))}
-                        </View>
-
-                        {/* Columna Derecha (26 en adelante) */}
-                        {rows.length > 25 && (
-                          <View style={{ flex: 1 }}>
-                            <View style={{ flexDirection: 'row', backgroundColor: '#88D8C0', borderBottomWidth: 2, borderColor: theme.text, paddingVertical: 8, marginBottom: 8 }}>
-                              <Text style={{ flex: 0.5, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>NO.</Text>
-                              <Text style={{ flex: 1, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>FREC.</Text>
-                              <Text style={{ flex: 1.2, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>HORARIO</Text>
-                              <Text style={{ flex: 1.5, color: '#0f172a', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>ECO</Text>
-                            </View>
-                            {rows.slice(25).map((row) => (
-                              <View key={row.id} style={{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: theme.border, paddingVertical: 10 }}>
-                                <Text style={{ flex: 0.5, color: '#0f172a', fontWeight: 'bold', fontSize: 20, textAlign: 'center', borderRightWidth: 1, borderColor: theme.border }}>{row.no}</Text>
-                                <Text style={{ flex: 1, color: '#000080', fontSize: 20, textAlign: 'center', fontWeight: 'bold' }}>{row.frec}</Text>
-                                <Text style={{ flex: 1.2, color: '#000080', fontSize: 20, textAlign: 'center', fontWeight: 'bold' }}>{row.horario}</Text>
-                                <Text style={{ flex: 1.5, color: '#0f172a', fontSize: 20, textAlign: 'center', fontWeight: 'bold' }}>{row.eco || '-'}</Text>
+                      {/* Bloque reutilizable de Guardias + Horarios Especiales justo debajo de la última unidad */}
+                      {(() => {
+                        const renderGuardiasYEspecialesExport = () => (
+                          <>
+                            {guardias.length > 0 && (
+                              <View style={{ marginTop: 18, borderWidth: 1.5, borderColor: '#0033A0', borderRadius: 8, overflow: 'hidden' }}>
+                                <View style={{ backgroundColor: '#0033A0', paddingVertical: 7, paddingHorizontal: 12 }}>
+                                  <Text style={{ color: '#FFFFFF', fontWeight: '900', fontSize: 15, textAlign: 'center', letterSpacing: 0.8 }}>
+                                    GUARDIAS
+                                  </Text>
+                                </View>
+                                {guardias.map((g, idx) => (
+                                  <View
+                                    key={g.id}
+                                    style={{
+                                      flexDirection: 'row',
+                                      alignItems: 'center',
+                                      paddingVertical: 8,
+                                      paddingHorizontal: 10,
+                                      borderBottomWidth: idx < guardias.length - 1 ? 1 : 0,
+                                      borderBottomColor: '#CBD5E1',
+                                      backgroundColor: idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF',
+                                    }}
+                                  >
+                                    <Text style={{ width: 42, color: '#475569', fontWeight: '900', fontSize: 15, textAlign: 'center' }}>
+                                      G{idx + 1}
+                                    </Text>
+                                    <Text style={{ width: 88, color: '#0F172A', fontWeight: '900', fontSize: 18, textAlign: 'center' }}>
+                                      {g.eco}
+                                    </Text>
+                                    <Text
+                                      style={{
+                                        width: 68,
+                                        color: g.ruta === 'REY' ? '#D22B2B' : '#008000',
+                                        fontWeight: '900',
+                                        fontSize: 15,
+                                        textAlign: 'center',
+                                      }}
+                                    >
+                                      {g.ruta}
+                                    </Text>
+                                    <Text style={{ flex: 1, color: '#334155', fontSize: 13.5, fontWeight: '600', paddingLeft: 6 }}>
+                                      {g.nota || ''}
+                                    </Text>
+                                  </View>
+                                ))}
                               </View>
-                            ))}
+                            )}
+
+                            {especiales.length > 0 && (
+                              <View style={{ marginTop: 14, borderWidth: 1.5, borderColor: '#1E293B', borderRadius: 8, overflow: 'hidden' }}>
+                                <View style={{ backgroundColor: '#1E293B', paddingVertical: 7, paddingHorizontal: 12 }}>
+                                  <Text style={{ color: '#FFFFFF', fontWeight: '900', fontSize: 15, textAlign: 'center', letterSpacing: 0.8 }}>
+                                    HORARIOS ESPECIALES
+                                  </Text>
+                                </View>
+                                {especiales.map((esp, idx) => (
+                                  <View
+                                    key={esp.id}
+                                    style={{
+                                      flexDirection: 'row',
+                                      alignItems: 'center',
+                                      paddingVertical: 8,
+                                      paddingHorizontal: 10,
+                                      borderBottomWidth: idx < especiales.length - 1 ? 1 : 0,
+                                      borderBottomColor: '#CBD5E1',
+                                      backgroundColor: idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF',
+                                    }}
+                                  >
+                                    <Text style={{ width: 72, color: '#000080', fontWeight: '900', fontSize: 16, textAlign: 'center' }}>
+                                      {esp.horario}
+                                    </Text>
+                                    <Text style={{ width: 82, color: '#0F172A', fontWeight: '900', fontSize: 18, textAlign: 'center' }}>
+                                      {esp.eco}
+                                    </Text>
+                                    <Text
+                                      style={{
+                                        width: 64,
+                                        color: esp.ruta === 'REY' ? '#D22B2B' : '#008000',
+                                        fontWeight: '900',
+                                        fontSize: 15,
+                                        textAlign: 'center',
+                                      }}
+                                    >
+                                      {esp.ruta}
+                                    </Text>
+                                    <Text style={{ flex: 1, color: '#334155', fontSize: 13.5, fontWeight: '600', paddingLeft: 6 }}>
+                                      {esp.nota || ''}
+                                    </Text>
+                                  </View>
+                                ))}
+                              </View>
+                            )}
+                          </>
+                        );
+
+                        return (
+                          <View style={{ flexDirection: 'row', gap: 36 }}>
+                            {/* Columna Izquierda (1-25) */}
+                            <View style={{ flex: 1 }}>
+                              <View style={{ flexDirection: 'row', backgroundColor: '#88D8C0', borderBottomWidth: 2, borderColor: '#0f172a', paddingVertical: 8, marginBottom: 8 }}>
+                                <Text style={{ flex: 0.45, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>NO.</Text>
+                                <Text style={{ flex: 0.8, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>FREC.</Text>
+                                <Text style={{ flex: 1.15, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>HORARIO</Text>
+                                <Text style={{ flex: 1.1, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>ECO</Text>
+                                <Text style={{ flex: 0.85, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>RUTA</Text>
+                              </View>
+                              {rows.slice(0, 25).map((row) => (
+                                <View key={row.id} style={{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: '#CBD5E1', paddingVertical: 9, alignItems: 'center' }}>
+                                  <Text style={{ flex: 0.45, color: '#0f172a', fontWeight: 'bold', fontSize: 17, textAlign: 'center', borderRightWidth: 1, borderColor: '#CBD5E1' }}>{row.no}</Text>
+                                  <Text style={{ flex: 0.8, color: '#000080', fontSize: 17, textAlign: 'center', fontWeight: 'bold' }}>{row.frec}</Text>
+                                  <Text style={{ flex: 1.15, color: '#000080', fontSize: 18, textAlign: 'center', fontWeight: 'bold' }}>{row.horario}</Text>
+                                  <Text style={{ flex: 1.1, color: '#0f172a', fontSize: 18, textAlign: 'center', fontWeight: 'bold' }}>{row.eco || '-'}</Text>
+                                  <Text style={{ flex: 0.85, color: row.ruta === 'REY' ? '#D22B2B' : '#008000', fontSize: 15, textAlign: 'center', fontWeight: '900' }}>{row.ruta || 'MEX'}</Text>
+                                </View>
+                              ))}
+                              {rows.length <= 25 && renderGuardiasYEspecialesExport()}
+                            </View>
+
+                            {/* Columna Derecha (26 en adelante) */}
+                            {rows.length > 25 && (
+                              <View style={{ flex: 1 }}>
+                                <View style={{ flexDirection: 'row', backgroundColor: '#88D8C0', borderBottomWidth: 2, borderColor: '#0f172a', paddingVertical: 8, marginBottom: 8 }}>
+                                  <Text style={{ flex: 0.45, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>NO.</Text>
+                                  <Text style={{ flex: 0.8, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>FREC.</Text>
+                                  <Text style={{ flex: 1.15, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>HORARIO</Text>
+                                  <Text style={{ flex: 1.1, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>ECO</Text>
+                                  <Text style={{ flex: 0.85, color: '#0f172a', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>RUTA</Text>
+                                </View>
+                                {rows.slice(25).map((row) => (
+                                  <View key={row.id} style={{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: '#CBD5E1', paddingVertical: 9, alignItems: 'center' }}>
+                                    <Text style={{ flex: 0.45, color: '#0f172a', fontWeight: 'bold', fontSize: 17, textAlign: 'center', borderRightWidth: 1, borderColor: '#CBD5E1' }}>{row.no}</Text>
+                                    <Text style={{ flex: 0.8, color: '#000080', fontSize: 17, textAlign: 'center', fontWeight: 'bold' }}>{row.frec}</Text>
+                                    <Text style={{ flex: 1.15, color: '#000080', fontSize: 18, textAlign: 'center', fontWeight: 'bold' }}>{row.horario}</Text>
+                                    <Text style={{ flex: 1.1, color: '#0f172a', fontSize: 18, textAlign: 'center', fontWeight: 'bold' }}>{row.eco || '-'}</Text>
+                                    <Text style={{ flex: 0.85, color: row.ruta === 'REY' ? '#D22B2B' : '#008000', fontSize: 15, textAlign: 'center', fontWeight: '900' }}>{row.ruta || 'MEX'}</Text>
+                                  </View>
+                                ))}
+                                {renderGuardiasYEspecialesExport()}
+                              </View>
+                            )}
                           </View>
-                        )}
-                        
-                      </View>
+                        );
+                      })()}
                 </View>
               </ViewShot>
             </ScrollView>
@@ -707,12 +915,12 @@ export default function EditorRolScreen() {
                       onPress={() => {
                         if (activeColor) handleApplyColor(row.id);
                       }}
-                      style={{ flex: 0.4, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ flex: 0.38, alignItems: 'center', justifyContent: 'center' }}
                     >
                       <Text style={[styles.td, { fontWeight: 'bold', color: theme.text }]}>{row.no}</Text>
                     </TouchableOpacity>
                     
-                    <View style={{ flex: 0.9, paddingHorizontal: 2 }}>
+                    <View style={{ flex: 0.72, paddingHorizontal: 2 }}>
                       <ControlledCellInput 
                         style={[styles.inputCell, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                         value={row.frec}
@@ -724,7 +932,7 @@ export default function EditorRolScreen() {
                       />
                     </View>
 
-                    <View style={{ flex: 1.4, paddingHorizontal: 1, justifyContent: 'center' }}>
+                    <View style={{ flex: 1.2, paddingHorizontal: 1, justifyContent: 'center' }}>
                       <ControlledCellInput 
                         style={[styles.inputCell, { flex: 1, paddingHorizontal: 2, textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }, isChoque && { borderColor: '#ef4444', borderWidth: 2, color: '#ef4444', fontWeight: 'bold' }, isHueco && { borderColor: '#f59e0b', borderWidth: 2, color: '#f59e0b', fontWeight: 'bold' }]}
                         value={row.horario}
@@ -737,7 +945,7 @@ export default function EditorRolScreen() {
                       />
                     </View>
                     
-                    <View style={{ flex: 1.1, paddingHorizontal: 2 }}>
+                    <View style={{ flex: 0.95, paddingHorizontal: 2 }}>
                       <ControlledCellInput
                         style={[styles.inputCell, { fontWeight: 'bold', textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                         value={row.eco ? String(row.eco) : ''}
@@ -749,6 +957,31 @@ export default function EditorRolScreen() {
                         placeholder="---"
                         placeholderTextColor={theme.placeholderText}
                       />
+                    </View>
+
+                    <View style={{ flex: 0.78, paddingHorizontal: 2 }}>
+                      <TouchableOpacity
+                        activeOpacity={0.65}
+                        disabled={isReadOnly}
+                        onPress={() => handleToggleRuta(row.id)}
+                        style={[
+                          styles.inputCell,
+                          { justifyContent: 'center', paddingVertical: 8 },
+                          row.ruta === 'REY' ? { borderColor: '#ef4444' } : { borderColor: '#10b981' },
+                          isReadOnly && { opacity: 0.8, borderColor: 'transparent' },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontWeight: '900',
+                            textAlign: 'center',
+                            fontSize: 12,
+                            color: row.ruta === 'REY' ? '#ef4444' : '#10b981',
+                          }}
+                        >
+                          {row.ruta === 'REY' ? 'REY' : 'MEX'}
+                        </Text>
+                      </TouchableOpacity>
                     </View>
                   </Pressable>
                 </Swipeable>
@@ -764,6 +997,23 @@ export default function EditorRolScreen() {
             )}
           />
         )}
+
+      {/* Pestaña flotante tipo Nota de Guardias y Horarios Especiales */}
+      {!isExporting && (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => setNotasModalVisible(true)}
+          style={styles.guardiasNoteTab}
+        >
+          <Feather name="clipboard" size={18} color="#0F172A" />
+          <Text style={styles.guardiasNoteTabText}>Guardias</Text>
+          {(guardias.length + especiales.length) > 0 && (
+            <View style={styles.guardiasNoteBadge}>
+              <Text style={styles.guardiasNoteBadgeText}>{guardias.length + especiales.length}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+      )}
 
       {!isReadOnly && !isExporting && (
         <View style={styles.marcatextosContainer}>
@@ -868,6 +1118,205 @@ export default function EditorRolScreen() {
           </View>
         </View>
       </Modal>
+
+        {/* Modal Nota Flotante: Guardias y Horarios Especiales */}
+        <Modal visible={notasModalVisible} transparent animationType="slide" onRequestClose={() => setNotasModalVisible(false)}>
+          <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+            <View style={[styles.modalContent, { backgroundColor: theme.surface, height: '82%' }]}>
+              <View style={styles.modalHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Feather name="clipboard" size={20} color="#F59E0B" />
+                  <Text style={[styles.modalTitle, { color: theme.text }]}>Notas de Guardias</Text>
+                </View>
+                <TouchableOpacity onPress={() => setNotasModalVisible(false)}>
+                  <Feather name="x" size={24} color={theme.textMuted} />
+                </TouchableOpacity>
+              </View>
+
+              {/* Subpestañas: Guardias vs Horarios Especiales */}
+              <View style={{ flexDirection: 'row', backgroundColor: theme.background, borderRadius: 12, padding: 4, marginBottom: 14, borderWidth: 1, borderColor: theme.border, gap: 6 }}>
+                <TouchableOpacity
+                  style={{ flex: 1, paddingVertical: 10, borderRadius: 9, alignItems: 'center', backgroundColor: notasTab === 'guardias' ? theme.primary : 'transparent' }}
+                  onPress={() => setNotasTab('guardias')}
+                >
+                  <Text style={{ fontWeight: '800', fontSize: 13, color: notasTab === 'guardias' ? theme.headerText : theme.textMuted }}>
+                    Guardias ({guardias.length})
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ flex: 1, paddingVertical: 10, borderRadius: 9, alignItems: 'center', backgroundColor: notasTab === 'especiales' ? theme.primary : 'transparent' }}
+                  onPress={() => setNotasTab('especiales')}
+                >
+                  <Text style={{ fontWeight: '800', fontSize: 13, color: notasTab === 'especiales' ? theme.headerText : theme.textMuted }}>
+                    Horario Especial ({especiales.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {notasTab === 'guardias' ? (
+                <ScrollView keyboardShouldPersistTaps="handled">
+                  {!isReadOnly && (
+                    <View style={{ backgroundColor: theme.background, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: theme.border, marginBottom: 14 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textMuted, marginBottom: 8 }}>Agregar unidad de guardia</Text>
+                      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                        <TextInput
+                          style={{ flex: 1, backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 10, padding: 11, color: theme.inputText, fontSize: 16, fontWeight: '800', textAlign: 'center' }}
+                          placeholder="ECO"
+                          placeholderTextColor={theme.placeholderText}
+                          keyboardType="number-pad"
+                          maxLength={4}
+                          value={newGuardiaEco}
+                          onChangeText={(t) => setNewGuardiaEco(t.replace(/[^0-9]/g, ''))}
+                        />
+                        <TouchableOpacity
+                          style={{ paddingHorizontal: 14, justifyContent: 'center', borderRadius: 10, borderWidth: 1.5, borderColor: '#10b981', backgroundColor: newGuardiaRuta === 'MEX' ? '#10b981' : 'transparent' }}
+                          onPress={() => setNewGuardiaRuta('MEX')}
+                        >
+                          <Text style={{ fontWeight: '900', color: newGuardiaRuta === 'MEX' ? '#ffffff' : '#10b981' }}>MEX</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={{ paddingHorizontal: 14, justifyContent: 'center', borderRadius: 10, borderWidth: 1.5, borderColor: '#ef4444', backgroundColor: newGuardiaRuta === 'REY' ? '#ef4444' : 'transparent' }}
+                          onPress={() => setNewGuardiaRuta('REY')}
+                        >
+                          <Text style={{ fontWeight: '900', color: newGuardiaRuta === 'REY' ? '#ffffff' : '#ef4444' }}>REY</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <TextInput
+                        style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 10, padding: 10, color: theme.inputText, fontSize: 14, marginBottom: 10 }}
+                        placeholder="Nota opcional (ej. 1ra guardia, apoyo...)"
+                        placeholderTextColor={theme.placeholderText}
+                        value={newGuardiaNota}
+                        onChangeText={setNewGuardiaNota}
+                      />
+                      <TouchableOpacity
+                        style={{ backgroundColor: theme.primary, paddingVertical: 12, borderRadius: 10, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6 }}
+                        onPress={handleAddGuardia}
+                      >
+                        <Feather name="plus" size={18} color={theme.headerText} />
+                        <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 14 }}>Agregar a Guardias</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {guardias.length === 0 ? (
+                    <Text style={{ color: theme.textMuted, textAlign: 'center', paddingVertical: 24 }}>
+                      No hay guardias anotadas todavía.
+                    </Text>
+                  ) : (
+                    guardias.map((g, idx) => (
+                      <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, borderRadius: 10, padding: 12, marginBottom: 8, gap: 10 }}>
+                        <Text style={{ color: theme.textMuted, fontWeight: '900', width: 28 }}>G{idx + 1}</Text>
+                        <Text style={{ color: theme.text, fontWeight: '900', fontSize: 16, minWidth: 52 }}>{g.eco}</Text>
+                        <TouchableOpacity
+                          disabled={isReadOnly}
+                          onPress={() => setGuardias(prev => prev.map(item => item.id === g.id ? { ...item, ruta: item.ruta === 'REY' ? 'MEX' : 'REY' } : item))}
+                          style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, borderWidth: 1.2, borderColor: g.ruta === 'REY' ? '#ef4444' : '#10b981' }}
+                        >
+                          <Text style={{ fontWeight: '900', fontSize: 12, color: g.ruta === 'REY' ? '#ef4444' : '#10b981' }}>{g.ruta}</Text>
+                        </TouchableOpacity>
+                        <Text style={{ flex: 1, color: theme.textMuted, fontSize: 12 }} numberOfLines={2}>{g.nota || ''}</Text>
+                        {!isReadOnly && (
+                          <TouchableOpacity onPress={() => setGuardias(prev => prev.filter(item => item.id !== g.id))}>
+                            <Feather name="trash-2" size={17} color="#ef4444" />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))
+                  )}
+                </ScrollView>
+              ) : (
+                <ScrollView keyboardShouldPersistTaps="handled">
+                  {!isReadOnly && (
+                    <View style={{ backgroundColor: theme.background, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: theme.border, marginBottom: 14 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textMuted, marginBottom: 8 }}>Agregar unidad en horario especial</Text>
+                      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                        <TextInput
+                          style={{ flex: 1, backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 10, padding: 11, color: theme.inputText, fontSize: 15, fontWeight: '800', textAlign: 'center' }}
+                          placeholder="Hora (05:15)"
+                          placeholderTextColor={theme.placeholderText}
+                          keyboardType="number-pad"
+                          maxLength={5}
+                          value={newEspecialHora}
+                          onChangeText={(t) => {
+                            const digits = t.replace(/[^0-9]/g, '');
+                            if (!t.includes(':') && digits.length === 4) {
+                              setNewEspecialHora(`${digits.slice(0, 2)}:${digits.slice(2, 4)}`);
+                            } else {
+                              setNewEspecialHora(t);
+                            }
+                          }}
+                        />
+                        <TextInput
+                          style={{ flex: 1, backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 10, padding: 11, color: theme.inputText, fontSize: 15, fontWeight: '800', textAlign: 'center' }}
+                          placeholder="ECO"
+                          placeholderTextColor={theme.placeholderText}
+                          keyboardType="number-pad"
+                          maxLength={4}
+                          value={newEspecialEco}
+                          onChangeText={(t) => setNewEspecialEco(t.replace(/[^0-9]/g, ''))}
+                        />
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                        <TouchableOpacity
+                          style={{ flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10, borderWidth: 1.5, borderColor: '#10b981', backgroundColor: newEspecialRuta === 'MEX' ? '#10b981' : 'transparent' }}
+                          onPress={() => setNewEspecialRuta('MEX')}
+                        >
+                          <Text style={{ fontWeight: '900', color: newEspecialRuta === 'MEX' ? '#ffffff' : '#10b981' }}>MEX</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={{ flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10, borderWidth: 1.5, borderColor: '#ef4444', backgroundColor: newEspecialRuta === 'REY' ? '#ef4444' : 'transparent' }}
+                          onPress={() => setNewEspecialRuta('REY')}
+                        >
+                          <Text style={{ fontWeight: '900', color: newEspecialRuta === 'REY' ? '#ffffff' : '#ef4444' }}>REY</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <TextInput
+                        style={{ backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.inputBorder, borderRadius: 10, padding: 10, color: theme.inputText, fontSize: 14, marginBottom: 10 }}
+                        placeholder="Nota opcional (ej. Directo, Refuerzo...)"
+                        placeholderTextColor={theme.placeholderText}
+                        value={newEspecialNota}
+                        onChangeText={setNewEspecialNota}
+                      />
+                      <TouchableOpacity
+                        style={{ backgroundColor: theme.primary, paddingVertical: 12, borderRadius: 10, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 6 }}
+                        onPress={handleAddEspecial}
+                      >
+                        <Feather name="plus" size={18} color={theme.headerText} />
+                        <Text style={{ color: theme.headerText, fontWeight: '800', fontSize: 14 }}>Agregar Horario Especial</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {especiales.length === 0 ? (
+                    <Text style={{ color: theme.textMuted, textAlign: 'center', paddingVertical: 24 }}>
+                      No hay horarios especiales anotados.
+                    </Text>
+                  ) : (
+                    especiales.map((esp) => (
+                      <View key={esp.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border, borderRadius: 10, padding: 12, marginBottom: 8, gap: 10 }}>
+                        <Text style={{ color: theme.primary, fontWeight: '900', fontSize: 14, width: 48 }}>{esp.horario}</Text>
+                        <Text style={{ color: theme.text, fontWeight: '900', fontSize: 16, minWidth: 50 }}>{esp.eco}</Text>
+                        <TouchableOpacity
+                          disabled={isReadOnly}
+                          onPress={() => setEspeciales(prev => prev.map(item => item.id === esp.id ? { ...item, ruta: item.ruta === 'REY' ? 'MEX' : 'REY' } : item))}
+                          style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, borderWidth: 1.2, borderColor: esp.ruta === 'REY' ? '#ef4444' : '#10b981' }}
+                        >
+                          <Text style={{ fontWeight: '900', fontSize: 12, color: esp.ruta === 'REY' ? '#ef4444' : '#10b981' }}>{esp.ruta}</Text>
+                        </TouchableOpacity>
+                        <Text style={{ flex: 1, color: theme.textMuted, fontSize: 12 }} numberOfLines={2}>{esp.nota || ''}</Text>
+                        {!isReadOnly && (
+                          <TouchableOpacity onPress={() => setEspeciales(prev => prev.filter(item => item.id !== esp.id))}>
+                            <Feather name="trash-2" size={17} color="#ef4444" />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))
+                  )}
+                </ScrollView>
+              )}
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
 
         {/* Novedades RD: Modal Clonar */}
         <Modal visible={cloneModalVisible} transparent animationType="slide">
@@ -989,6 +1438,49 @@ function getStyles(theme: any) { return StyleSheet.create({
   btnGuardar: { flex: 1, backgroundColor: theme.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 6, borderRadius: 6, gap: 4 },
   btnGuardarText: { color: theme.headerText, fontSize: 13, fontWeight: 'bold' },
   
+  guardiasNoteTab: {
+    position: 'absolute',
+    right: 0,
+    bottom: 168,
+    backgroundColor: '#FEF08A',
+    borderTopLeftRadius: 16,
+    borderBottomLeftRadius: 16,
+    borderWidth: 1.5,
+    borderRightWidth: 0,
+    borderColor: '#CA8A04',
+    paddingVertical: 10,
+    paddingLeft: 12,
+    paddingRight: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    zIndex: 110,
+    shadowColor: '#000',
+    shadowOffset: { width: -2, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 9,
+  },
+  guardiasNoteTabText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  guardiasNoteBadge: {
+    backgroundColor: '#EF4444',
+    borderRadius: 10,
+    minWidth: 19,
+    height: 19,
+    paddingHorizontal: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  guardiasNoteBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+
   marcatextosContainer: {
     position: 'absolute',
     bottom: 100,

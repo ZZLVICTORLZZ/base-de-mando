@@ -1127,6 +1127,181 @@
   white-space: nowrap;
 }
 
+/* =========================================================
+   MESES CON MÁS PASAJE + CIERRE DIARIO DE ABORX POR BASE
+   ========================================================= */
+.simple-insights-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.aborx-bases-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.9rem;
+}
+
+.aborx-base-card {
+  background: rgba(148, 163, 184, 0.05);
+  border: 1px solid var(--glass-border);
+  border-top: 3px solid var(--primary);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.1rem;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.aborx-base-card:hover,
+.aborx-base-card.active {
+  border-color: var(--primary);
+  transform: translateY(-2px);
+  background: rgba(168, 85, 247, 0.08);
+}
+
+.aborx-base-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.aborx-base-name {
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.aborx-base-days {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: rgba(148, 163, 184, 0.12);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.aborx-base-main {
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: var(--text-main);
+  line-height: 1.2;
+  margin-bottom: 10px;
+}
+
+.aborx-base-main span {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: 6px;
+}
+
+.aborx-base-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-border);
+}
+
+.aborx-base-metrics small {
+  display: block;
+  font-size: 0.67rem;
+  color: var(--text-muted);
+}
+
+.aborx-base-metrics strong {
+  font-size: 0.8rem;
+  color: var(--text-main);
+}
+
+.aborx-total-pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.18);
+  color: #c084fc;
+  font-weight: 800;
+  font-size: 0.82rem;
+}
+
+.monthly-bars-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.monthly-row {
+  display: grid;
+  grid-template-columns: 95px 1fr 190px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.04);
+  border: 1px solid transparent;
+}
+
+.monthly-row.is-best {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.monthly-row-label {
+  display: flex;
+  flex-direction: column;
+}
+
+.monthly-row-label strong {
+  font-size: 0.88rem;
+  color: var(--text-main);
+}
+
+.monthly-row-label small {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.monthly-bar-track {
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.monthly-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6, #06b6d4);
+  transition: width 0.35s ease;
+}
+
+.monthly-bar-fill.best {
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+
+.monthly-row-values {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+
+.monthly-row-values strong {
+  font-size: 0.88rem;
+  color: var(--text-main);
+}
+
+.monthly-row-values small {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 720px) {
+  .monthly-row {
+    grid-template-columns: 76px 1fr 130px;
+    gap: 8px;
+  }
+}
+
 .animate-spin {
   animation: spin 1s linear infinite;
 }

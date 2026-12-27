@@ -468,8 +468,13 @@ export interface ReportCanvasPayload {
   obsGeneral?: string;
   isIndios?: boolean;
   isLagos?: boolean;
+  showRuta?: boolean;
+  showPax?: boolean;
+  showAborx?: boolean;
   unidadesMap?: { [ecoNum: string]: number };
   rows?: any[];
+  guardias?: Array<{ id?: string; eco: string; ruta: 'MEX' | 'REY'; nota?: string }>;
+  especiales?: Array<{ id?: string; eco: string; horario: string; ruta: 'MEX' | 'REY'; nota?: string }>;
   incidencias?: Array<{
     hora: string;
     eco: string;
@@ -646,58 +651,186 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
 
   // Renderizado según tipo de tabla
   if (payload.type === 'INCIDENCIAS') {
-    // Encabezado de tabla Incidencias
-    ctx.fillStyle = '#88D8C0';
-    ctx.fillRect(padding, cursorY, contentWidth, tableHeaderHeight);
+    const norm = (s: string) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    let countPerdida = 0;
+    let countIncorp = 0;
+    let countDesenr = 0;
+    let countOtros = 0;
+    incidencias.forEach((inc) => {
+      const t = norm(inc.tipo);
+      if (t.includes('perdida')) countPerdida += 1;
+      else if (t.includes('incorporacion') || t.includes('alta')) countIncorp += 1;
+      else if (t.includes('desenrolado')) countDesenr += 1;
+      else countOtros += 1;
+    });
+
+    const footerBoxH = 112;
+    const totalH = Math.max(460, cursorY + tableHeaderHeight + Math.max(1, incidencias.length) * rowHeight + footerBoxH + 56);
+    canvas.height = Math.round(totalH * scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+    // Papel de cuaderno crema
+    ctx.fillStyle = '#FFFDF5';
+    ctx.fillRect(0, 0, logicalWidth, totalH);
+
+    // Margen espiral izquierdo + doble línea roja vertical
+    ctx.fillStyle = '#F6F1E3';
+    ctx.fillRect(0, 0, 48, totalH);
+    ctx.fillStyle = '#F87171';
+    ctx.fillRect(50, 0, 2, totalH);
+    ctx.fillStyle = '#FCA5A5';
+    ctx.fillRect(54, 0, 1.5, totalH);
+
+    for (let ry = 28; ry < totalH - 20; ry += 42) {
+      ctx.fillStyle = '#E2DDD0';
+      ctx.beginPath();
+      ctx.arc(30, ry, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(8, ry - 2.5, 19, 5);
+    }
+
+    const leftX = 72;
+    const nbWidth = logicalWidth - leftX - 24;
+    let yCur = 28;
+
+    // Título cuaderno + Base
     ctx.fillStyle = '#0F172A';
-    ctx.font = '900 13px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('HORA', padding + contentWidth * 0.08, cursorY + 23);
-    ctx.fillText('ECO', padding + contentWidth * 0.22, cursorY + 23);
+    ctx.font = '900 24px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('TIPO DE INCIDENCIA', padding + contentWidth * 0.32, cursorY + 23);
-    ctx.fillText('DESCRIPCIÓN', padding + contentWidth * 0.56, cursorY + 23);
-    cursorY += tableHeaderHeight;
+    ctx.fillText('HOJA DE INCIDENCIAS', leftX, yCur + 22);
+
+    const bLabel = (payload.baseName || 'BASE').toUpperCase();
+    ctx.font = '900 15px system-ui, -apple-system, sans-serif';
+    const bPillW = Math.max(120, ctx.measureText(bLabel).width + 32);
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(leftX + nbWidth - bPillW, yCur - 2, bPillW, 32);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.fillText(bLabel, leftX + nbWidth - bPillW / 2, yCur + 20);
+
+    yCur += 42;
+    ctx.fillStyle = '#475569';
+    ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`Tablerista: ${payload.tablerista || 'Tablerista'}`, leftX, yCur);
+    ctx.textAlign = 'right';
+    ctx.fillText(`Fecha: ${payload.fechaStr || ''}`, leftX + nbWidth, yCur);
+
+    yCur += 14;
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(leftX, yCur, nbWidth, 2.5);
+    yCur += 14;
+
+    // Encabezado de columnas sobrio
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(leftX, yCur + tableHeaderHeight);
+    ctx.lineTo(leftX + nbWidth, yCur + tableHeaderHeight);
+    ctx.stroke();
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '900 12px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('HORA', leftX + 42, yCur + 22);
+    ctx.fillText('UNIDAD', leftX + 135, yCur + 22);
+    ctx.textAlign = 'left';
+    ctx.fillText('INCIDENCIA', leftX + 215, yCur + 22);
+    ctx.fillText('DESCRIPCIÓN', leftX + 410, yCur + 22);
+    yCur += tableHeaderHeight;
 
     if (incidencias.length === 0) {
       ctx.fillStyle = '#64748B';
       ctx.textAlign = 'center';
       ctx.font = 'italic 14px system-ui, -apple-system, sans-serif';
-      ctx.fillText(
-        'Sin incidencias reportadas en este día.',
-        logicalWidth / 2,
-        cursorY + 26
-      );
+      ctx.fillText('Sin incidencias reportadas en este día.', leftX + nbWidth / 2, yCur + 26);
+      yCur += rowHeight;
     } else {
-      incidencias.forEach((inc, idx) => {
-        const y = cursorY + idx * rowHeight;
-        if (idx % 2 === 1) {
-          ctx.fillStyle = '#F8FAFC';
-          ctx.fillRect(padding, y, contentWidth, rowHeight);
-        }
-        ctx.strokeStyle = '#CBD5E1';
+      incidencias.forEach((inc) => {
+        ctx.strokeStyle = '#93C5FD';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(padding, y + rowHeight);
-        ctx.lineTo(padding + contentWidth, y + rowHeight);
+        ctx.moveTo(leftX, yCur + rowHeight);
+        ctx.lineTo(leftX + nbWidth, yCur + rowHeight);
         ctx.stroke();
 
-        ctx.fillStyle = '#0F172A';
+        ctx.fillStyle = '#334155';
         ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(inc.hora || '--:--', padding + contentWidth * 0.08, y + 25);
+        ctx.fillText(inc.hora || '--:--', leftX + 42, yCur + 26);
+
+        // ECO resaltado en amarillo marcatextos
+        const isNota = String(inc.eco || '').toUpperCase() === 'NOTA';
+        ctx.fillStyle = isNota ? '#DBEAFE' : '#FEF08A';
+        ctx.strokeStyle = isNota ? '#2563EB' : '#CA8A04';
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(leftX + 95, yCur + 7, 80, 27);
+        ctx.strokeRect(leftX + 95, yCur + 7, 80, 27);
+        ctx.fillStyle = isNota ? '#1E40AF' : '#0F172A';
         ctx.font = '900 14px system-ui, -apple-system, sans-serif';
-        ctx.fillText(inc.eco || '-', padding + contentWidth * 0.22, y + 25);
+        ctx.fillText(inc.eco || '-', leftX + 135, yCur + 26);
+
         ctx.textAlign = 'left';
-        ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
-        ctx.fillText((inc.tipo || '').slice(0, 26), padding + contentWidth * 0.32, y + 25);
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '900 13px system-ui, -apple-system, sans-serif';
+        ctx.fillText((inc.tipo || '').slice(0, 24), leftX + 215, yCur + 26);
+
+        ctx.fillStyle = '#1E293B';
         ctx.font = '13px system-ui, -apple-system, sans-serif';
-        ctx.fillText(
-          (inc.descripcion || '---').slice(0, 58),
-          padding + contentWidth * 0.56,
-          y + 25
-        );
+        ctx.fillText((inc.descripcion || '---').slice(0, 58), leftX + 410, yCur + 26);
+        yCur += rowHeight;
       });
     }
+
+    // Contadores finales sobrios: Pérdidas de Turno, Incorporación, Desenrolado y Otros
+    yCur += 18;
+    ctx.fillStyle = '#F8F6EE';
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(leftX, yCur, nbWidth, footerBoxH);
+    ctx.strokeRect(leftX, yCur, nbWidth, footerBoxH);
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '900 12px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('RESUMEN DEL DÍA', leftX + 14, yCur + 22);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#475569';
+    ctx.fillText(`TOTAL: ${incidencias.length}`, leftX + nbWidth - 14, yCur + 22);
+
+    const cardGap = 10;
+    const cardW = (nbWidth - 28 - cardGap * 3) / 4;
+    const cards = [
+      { label: 'PÉRDIDAS DE TURNO', val: countPerdida },
+      { label: 'INCORPORACIÓN', val: countIncorp },
+      { label: 'DESENROLADO', val: countDesenr },
+      { label: 'OTROS', val: countOtros },
+    ];
+    cards.forEach((c, idx) => {
+      const cx = leftX + 14 + idx * (cardW + cardGap);
+      const cy = yCur + 34;
+      ctx.fillStyle = '#FFFDF5';
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(cx, cy, cardW, 64);
+      ctx.strokeRect(cx, cy, cardW, 64);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#475569';
+      ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+      ctx.fillText(c.label, cx + cardW / 2, cy + 20);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '900 25px system-ui, -apple-system, sans-serif';
+      ctx.fillText(String(c.val), cx + cardW / 2, cy + 52);
+    });
+
     return canvas.toDataURL('image/png', 1.0);
   }
 
@@ -720,12 +853,13 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
       ctx.fillStyle = '#88D8C0';
       ctx.fillRect(startX, y, colWidth, tableHeaderHeight);
       ctx.fillStyle = '#0F172A';
-      ctx.font = '900 13px system-ui, -apple-system, sans-serif';
+      ctx.font = '900 12px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('NO.', startX + colWidth * 0.1, y + 23);
-      ctx.fillText('FREC.', startX + colWidth * 0.3, y + 23);
-      ctx.fillText('HORARIO', startX + colWidth * 0.58, y + 23);
-      ctx.fillText('ECO', startX + colWidth * 0.85, y + 23);
+      ctx.fillText('NO.', startX + colWidth * 0.09, y + 23);
+      ctx.fillText('FREC.', startX + colWidth * 0.25, y + 23);
+      ctx.fillText('HORARIO', startX + colWidth * 0.48, y + 23);
+      ctx.fillText('ECO', startX + colWidth * 0.71, y + 23);
+      ctx.fillText('RUTA', startX + colWidth * 0.9, y + 23);
       y += tableHeaderHeight;
 
       colRows.forEach((row) => {
@@ -743,17 +877,22 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
         ctx.textAlign = 'center';
         ctx.fillStyle = '#0F172A';
         ctx.font = '900 14px system-ui, -apple-system, sans-serif';
-        ctx.fillText(String(row.no || ''), startX + colWidth * 0.1, y + 23);
+        ctx.fillText(String(row.no || ''), startX + colWidth * 0.09, y + 23);
 
         ctx.fillStyle = '#000080';
         ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
-        ctx.fillText(String(row.frec || ''), startX + colWidth * 0.3, y + 23);
+        ctx.fillText(String(row.frec || ''), startX + colWidth * 0.25, y + 23);
         ctx.font = '900 15px system-ui, -apple-system, sans-serif';
-        ctx.fillText(String(row.horario || ''), startX + colWidth * 0.58, y + 23);
+        ctx.fillText(String(row.horario || ''), startX + colWidth * 0.48, y + 23);
 
         ctx.fillStyle = '#0F172A';
         ctx.font = '900 15px system-ui, -apple-system, sans-serif';
-        ctx.fillText(String(row.eco || '-'), startX + colWidth * 0.85, y + 23);
+        ctx.fillText(String(row.eco || '-'), startX + colWidth * 0.71, y + 23);
+
+        const rutaTxt = row.ruta === 'REY' ? 'REY' : 'MEX';
+        ctx.fillStyle = rutaTxt === 'REY' ? '#D22B2B' : '#008000';
+        ctx.font = '900 13px system-ui, -apple-system, sans-serif';
+        ctx.fillText(rutaTxt, startX + colWidth * 0.9, y + 23);
         y += rowHeight;
       });
       return;
@@ -762,20 +901,22 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
     // OTP o TREAL
     const isIndios = !!payload.isIndios;
     const isLagos = !!payload.isLagos;
-    const showRuta = !isIndios;
-    const showPax = isIndios || isLagos;
+    const showRuta = payload.showRuta !== undefined ? !!payload.showRuta : !isIndios;
+    const showPax = payload.showPax !== undefined ? !!payload.showPax : (isIndios || isLagos);
+    const showAborx = !!payload.showAborx;
 
     // Definir posiciones X proporcionales dentro de colWidth
     const cols: Array<{ key: string; label: string; w: number }> = [
-      { key: 'no', label: 'NO.', w: 0.09 },
-      { key: 'frec', label: 'FREC', w: 0.11 },
-      { key: 'hora', label: 'HORA', w: 0.16 },
-      { key: 'eco', label: 'ECO', w: 0.16 },
+      { key: 'no', label: 'NO.', w: 0.08 },
+      { key: 'frec', label: 'FREC', w: 0.1 },
+      { key: 'hora', label: 'HORA', w: 0.15 },
+      { key: 'eco', label: 'ECO', w: 0.14 },
     ];
-    if (showRuta) cols.push({ key: 'ruta', label: 'RUTA', w: 0.12 });
-    if (showPax) cols.push({ key: 'pax', label: 'PAX', w: 0.11 });
+    if (showRuta) cols.push({ key: 'ruta', label: 'RUTA', w: 0.11 });
+    if (showAborx) cols.push({ key: 'aborx', label: 'ABORX', w: 0.11 });
+    if (showPax) cols.push({ key: 'pax', label: 'PAX', w: 0.1 });
     const usedW = cols.reduce((acc, c) => acc + c.w, 0);
-    cols.push({ key: 'obs', label: 'OBS', w: Math.max(0.2, 1 - usedW) });
+    cols.push({ key: 'obs', label: 'OBS', w: Math.max(0.18, 1 - usedW) });
 
     // Header de columna
     ctx.fillStyle = baseColor;
@@ -869,6 +1010,14 @@ export function renderReportCanvasDataUri(payload: ReportCanvasPayload): string 
           rutaStr === 'MEX' ? '#008000' : rutaStr === 'REY' ? '#D22B2B' : '#4B0082';
         ctx.font = '900 11px system-ui, -apple-system, sans-serif';
         ctx.fillText(rutaStr, colCenters.ruta.center, textY);
+      }
+
+      // ABORX
+      if (showAborx && colCenters.aborx) {
+        ctx.fillStyle = baseColor;
+        ctx.font = '900 12px system-ui, -apple-system, sans-serif';
+        const aborxTxt = row.isGhost ? '-' : row.aborx || '-';
+        ctx.fillText(String(aborxTxt), colCenters.aborx.center, textY);
       }
 
       // PAX

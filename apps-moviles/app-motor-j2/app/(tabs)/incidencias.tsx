@@ -87,38 +87,55 @@ export default function IncidenciasScreen() {
     ]);
   };
 
+  const getBaseColor = (name?: string) => {
+    const l = String(name || '').toLowerCase();
+    if (l.includes('indios')) return '#00502A';
+    if (l.includes('lago')) return '#1D4ED8';
+    if (l.includes('nuevos') || l.includes('paseos')) return '#A04000';
+    if (l.includes('jardin')) return '#6D28D9';
+    if (l.includes('puente') || l.includes('mexiquense')) return '#9F1239';
+    return theme.primary;
+  };
+
   const renderItem = ({ item }: { item: any }) => {
     const isClosed = item.estado === 'Cerrada';
     
     return (
-      <View style={styles.card}>
+      <TouchableOpacity
+        activeOpacity={0.85}
+        style={styles.card}
+        onPress={() => router.push(`/editor-incidencias?id=${item.id}`)}
+      >
         <View style={styles.cardInfo}>
           <View style={styles.titleRow}>
-            <Text style={styles.cardTitle}>Reporte de Incidencias</Text>
-            <View style={[styles.statusBadge, { backgroundColor: isClosed ? '#10b98120' : '#3b82f620' }]}>
-              <Text style={[styles.statusText, { color: isClosed ? '#10b981' : '#3b82f6' }]}>{item.estado || 'Abierta'}</Text>
+            <Text style={styles.cardTitle}>{item.base}</Text>
+            <View style={[styles.statusBadge, { backgroundColor: theme.background, borderWidth: 1, borderColor: theme.border }]}>
+              <Text style={[styles.statusText, { color: isClosed ? theme.textMuted : theme.primary }]}>
+                {item.estado || 'Abierta'}
+              </Text>
             </View>
           </View>
-          <Text style={styles.cardSubtitle}>
-            <Feather name="map-pin" size={14} color="#94a3b8" /> Base: <Text style={{ color: theme.text, fontWeight: 'bold' }}>{item.base}</Text>
-          </Text>
-          <Text style={styles.cardSubtitle}>
-            <Feather name="calendar" size={14} color="#94a3b8" /> Fecha: {item.fecha}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+            <Text style={styles.cardSubtitle}>
+              <Feather name="calendar" size={13} color={theme.textMuted} /> {item.fecha}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <TouchableOpacity
+                style={styles.iconBtn}
+                onPress={() => router.push(`/editor-incidencias?id=${item.id}`)}
+              >
+                <Feather name="book-open" size={17} color={theme.textMuted} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.iconBtn}
+                onPress={() => handleDelete(item.id)}
+              >
+                <Feather name="trash-2" size={17} color="#ef4444" />
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
-
-        <View style={styles.actionsRow}>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => router.push(`/editor-incidencias?id=${item.id}`)}>
-            <Feather name="eye" size={20} color="#94a3b8" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => router.push(`/editor-incidencias?id=${item.id}`)}>
-            <Feather name="edit-2" size={20} color="#38bdf8" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => handleDelete(item.id)}>
-            <Feather name="trash-2" size={20} color="#ef4444" />
-          </TouchableOpacity>
-        </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
@@ -184,7 +201,7 @@ export default function IncidenciasScreen() {
             
             <Text style={styles.label}>Base a operar:</Text>
             <View style={styles.baseSelector}>
-              {['Indios Verdes', 'Nuevos Paseos', 'Lagos 2'].map((b) => (
+              {['Nuevos Paseos', 'Jardines', 'Lagos 2', 'Puente Mexiquense', 'Indios Verdes'].map((b) => (
                 <TouchableOpacity 
                   key={b}
                   style={[styles.baseBtn, newBase === b && styles.baseBtnActive]}

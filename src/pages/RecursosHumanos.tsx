@@ -4,8 +4,8 @@ import { supabase } from '../modules/core/supabaseClient';
 import { useOutletContext } from 'react-router-dom';
 import { 
   RefreshCw, Search, Plus, Trash2, Edit3, Save, X, Phone, Truck, 
-  UserCheck, Users, CheckCircle2, AlertCircle, Shield, Star, Calendar, MessageCircle,
-  Briefcase, ArrowLeft, Key
+  UserCheck, Users, Shield, Calendar,
+  Briefcase, ArrowLeft, Key, Eye, EyeOff, Mail
 } from 'lucide-react';
 import { TabAccesos } from '../modules/admin/TabAccesos';
 
@@ -13,11 +13,19 @@ const TabOperadores = ({ onBack, canEdit }: { onBack: () => void, canEdit?: bool
   const [operadores, setOperadores] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<'perfiles' | 'directorio'>('perfiles');
+  const [activeTab, setActiveTab] = useState<'perfiles' | 'directorio' | 'credenciales'>('perfiles');
   const [filterEstatus, setFilterEstatus] = useState<string>('Todos');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<any>({});
   const [isAddingNew, setIsAddingNew] = useState(false);
+
+  // Estados para edición rápida en la pestaña Directorio de Correos y Contraseñas
+  const [inlineCredId, setInlineCredId] = useState<string | null>(null);
+  const [inlineEmail, setInlineEmail] = useState('');
+  const [inlinePassword, setInlinePassword] = useState('');
+  const [inlineIsActive, setInlineIsActive] = useState(true);
+  const [savingCred, setSavingCred] = useState(false);
+  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -137,13 +145,52 @@ const TabOperadores = ({ onBack, canEdit }: { onBack: () => void, canEdit?: bool
     });
   };
 
+  const handleStartInlineCred = (op: any) => {
+    setInlineCredId(op.id);
+    setInlineEmail(op.email || '');
+    setInlinePassword(op.password_app || '');
+    setInlineIsActive(op.is_active !== false);
+  };
+
+  const handleSaveInlineCred = async (opId: string) => {
+    setSavingCred(true);
+    try {
+      const cleanEmail = inlineEmail.trim().toLowerCase();
+      const cleanPass = inlinePassword.trim();
+      const { error } = await supabase
+        .from('operadores')
+        .update({
+          email: cleanEmail || null,
+          password_app: cleanPass || null,
+          is_active: inlineIsActive,
+        })
+        .eq('id', opId);
+
+      if (error) {
+        alert('Error al actualizar credenciales: ' + error.message);
+      } else {
+        setOperadores((prev) =>
+          prev.map((o) =>
+            o.id === opId
+              ? { ...o, email: cleanEmail || null, password_app: cleanPass || null, is_active: inlineIsActive }
+              : o
+          )
+        );
+        setInlineCredId(null);
+      }
+    } finally {
+      setSavingCred(false);
+    }
+  };
+
   const filteredOperadores = operadores.filter(op => {
     const term = search.toLowerCase();
     const nombreCompleto = `${op.nombre || op.name || ''} ${op.apellidos || op.last_name || op.apellido || ''}`.toLowerCase();
     const apodo = (op.apodo || '').toLowerCase();
     const unidad = (op.unidad_asignada || op.eco || op.unidad || '').toLowerCase();
     const lic = (op.licencia || '').toLowerCase();
-    const matchesSearch = nombreCompleto.includes(term) || apodo.includes(term) || unidad.includes(term) || lic.includes(term);
+    const email = (op.email || '').toLowerCase();
+    const matchesSearch = nombreCompleto.includes(term) || apodo.includes(term) || unidad.includes(term) || lic.includes(term) || email.includes(term);
 
     if (filterEstatus === 'Todos') return matchesSearch;
     if (filterEstatus === 'Activos') return matchesSearch && (op.estatus || op.status) === 'Activo';
@@ -180,13 +227,16 @@ const TabOperadores = ({ onBack, canEdit }: { onBack: () => void, canEdit?: bool
         </div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--glass-border)', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
-        <div style={{ display: 'flex', background: 'rgba(0,0,0,0.1)', padding: '4px', borderRadius: 'var(--radius-sm)' }}>
-          <button onClick={() => setActiveTab('perfiles')} style={{ padding: '8px 20px', borderRadius: 'var(--radius-sm)', border: 'none', cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', background: activeTab === 'perfiles' ? 'var(--primary)' : 'transparent', color: activeTab === 'perfiles' ? '#fff' : 'var(--text-muted)' }}>
-            <UserCheck size={18} /> Gafetes
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', borderBottom: '1px solid var(--glass-border)', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', background: 'rgba(0,0,0,0.1)', padding: '4px', borderRadius: 'var(--radius-sm)', gap: '4px' }}>
+          <button onClick={() => setActiveTab('perfiles')} style={{ padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none', cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', background: activeTab === 'perfiles' ? 'var(--primary)' : 'transparent', color: activeTab === 'perfiles' ? '#fff' : 'var(--text-muted)' }}>
+            <UserCheck size={17} /> Gafetes
           </button>
-          <button onClick={() => setActiveTab('directorio')} style={{ padding: '8px 20px', borderRadius: 'var(--radius-sm)', border: 'none', cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', background: activeTab === 'directorio' ? 'var(--primary)' : 'transparent', color: activeTab === 'directorio' ? '#fff' : 'var(--text-muted)' }}>
-            <Users size={18} /> Directorio (Tabla)
+          <button onClick={() => setActiveTab('directorio')} style={{ padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none', cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', background: activeTab === 'directorio' ? 'var(--primary)' : 'transparent', color: activeTab === 'directorio' ? '#fff' : 'var(--text-muted)' }}>
+            <Users size={17} /> Directorio (Tabla)
+          </button>
+          <button onClick={() => setActiveTab('credenciales')} style={{ padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none', cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', background: activeTab === 'credenciales' ? 'var(--primary)' : 'transparent', color: activeTab === 'credenciales' ? '#fff' : 'var(--text-muted)' }}>
+            <Key size={17} /> Correos y Contraseñas (F1)
           </button>
         </div>
         {activeTab === 'perfiles' && (
@@ -203,7 +253,7 @@ const TabOperadores = ({ onBack, canEdit }: { onBack: () => void, canEdit?: bool
 
       <div style={{ position: 'relative', marginBottom: '1.5rem' }}>
         <Search style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} size={20} />
-        <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por Nombre, Apodo, ECO o Licencia..." style={{ width: '100%', padding: '12px 12px 12px 40px', background: 'var(--bg-color)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', color: 'var(--text-main)' }} />
+        <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por Nombre, Apodo, ECO, Correo o Licencia..." style={{ width: '100%', padding: '12px 12px 12px 40px', background: 'var(--bg-color)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', color: 'var(--text-main)' }} />
       </div>
 
       {(isAddingNew || editingId) && createPortal(
@@ -405,6 +455,151 @@ const TabOperadores = ({ onBack, canEdit }: { onBack: () => void, canEdit?: bool
                     )}
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {activeTab === 'credenciales' && (
+          <div className="glass-panel" style={{ overflowX: 'auto' }}>
+            <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Mail size={18} color="var(--primary)" />
+                <strong style={{ color: 'var(--text-main)', fontSize: '0.95rem' }}>
+                  Directorio de Correos y Contraseñas — App Motor F1
+                </strong>
+              </div>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                Modifica correo, contraseña o acceso F1 directamente en la fila en caso de olvido.
+              </span>
+            </div>
+            <table style={{ width: '100%', textAlign: 'left', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--glass-border)', background: 'rgba(0,0,0,0.2)' }}>
+                  <th style={{ padding: '14px 16px', color: 'var(--text-muted)' }}>Operador</th>
+                  <th style={{ padding: '14px 16px', color: 'var(--text-muted)' }}>ECO</th>
+                  <th style={{ padding: '14px 16px', color: 'var(--text-muted)' }}>Correo (Login F1)</th>
+                  <th style={{ padding: '14px 16px', color: 'var(--text-muted)' }}>Contraseña App</th>
+                  <th style={{ padding: '14px 16px', color: 'var(--text-muted)', textAlign: 'center' }}>Acceso F1</th>
+                  {canEdit && <th style={{ padding: '14px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>Acciones</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredOperadores.map(op => {
+                  const isEditingRow = inlineCredId === op.id;
+                  const showPass = !!visiblePasswords[op.id];
+                  return (
+                    <tr key={op.id} style={{ borderBottom: '1px solid var(--glass-border)' }}>
+                      <td style={{ padding: '14px 16px', color: 'var(--text-main)', fontWeight: 600 }}>
+                        {op.nombre} {op.apellidos}
+                        {op.apodo ? <div style={{ fontSize: '0.78rem', color: 'var(--primary)' }}>"{op.apodo}"</div> : null}
+                      </td>
+                      <td style={{ padding: '14px 16px', color: 'var(--text-main)', fontWeight: 700 }}>
+                        {op.unidad_asignada || op.eco || '---'}
+                      </td>
+                      <td style={{ padding: '14px 16px' }}>
+                        {isEditingRow ? (
+                          <input
+                            type="email"
+                            value={inlineEmail}
+                            onChange={(e) => setInlineEmail(e.target.value)}
+                            placeholder="operador@f1.com"
+                            style={{ width: '100%', minWidth: '190px', padding: '8px 10px', background: 'var(--bg-color)', border: '1px solid var(--primary)', borderRadius: '6px', color: 'var(--text-main)', fontSize: '0.88rem' }}
+                          />
+                        ) : (
+                          <span style={{ color: op.email ? 'var(--text-main)' : 'var(--text-muted)', fontFamily: 'monospace', fontSize: '0.88rem' }}>
+                            {op.email || 'Sin correo asignado'}
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ padding: '14px 16px' }}>
+                        {isEditingRow ? (
+                          <input
+                            type="text"
+                            value={inlinePassword}
+                            onChange={(e) => setInlinePassword(e.target.value)}
+                            placeholder="Nueva contraseña..."
+                            style={{ width: '100%', minWidth: '140px', padding: '8px 10px', background: 'var(--bg-color)', border: '1px solid var(--primary)', borderRadius: '6px', color: 'var(--text-main)', fontSize: '0.88rem' }}
+                          />
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <span style={{ color: op.password_app ? 'var(--text-main)' : 'var(--text-muted)', fontFamily: 'monospace', fontSize: '0.88rem' }}>
+                              {op.password_app ? (showPass ? op.password_app : '••••••••') : 'Sin contraseña'}
+                            </span>
+                            {op.password_app && (
+                              <button
+                                type="button"
+                                onClick={() => setVisiblePasswords((prev) => ({ ...prev, [op.id]: !prev[op.id] }))}
+                                title={showPass ? 'Ocultar' : 'Ver contraseña'}
+                                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px', display: 'flex' }}
+                              >
+                                {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: '14px 16px', textAlign: 'center' }}>
+                        {isEditingRow ? (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.82rem', fontWeight: 700, color: inlineIsActive ? '#10b981' : '#ef4444' }}>
+                            <input
+                              type="checkbox"
+                              checked={inlineIsActive}
+                              onChange={(e) => setInlineIsActive(e.target.checked)}
+                              style={{ width: '16px', height: '16px', accentColor: 'var(--primary)' }}
+                            />
+                            {inlineIsActive ? 'Activo' : 'Bloqueado'}
+                          </label>
+                        ) : (
+                          <span style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '0.78rem',
+                            fontWeight: 700,
+                            background: op.is_active !== false ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.16)',
+                            color: op.is_active !== false ? '#10b981' : '#ef4444',
+                          }}>
+                            {op.is_active !== false ? 'Activo' : 'Bloqueado'}
+                          </span>
+                        )}
+                      </td>
+                      {canEdit && (
+                        <td style={{ padding: '14px 16px', textAlign: 'center' }}>
+                          {isEditingRow ? (
+                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                              <button
+                                onClick={() => handleSaveInlineCred(op.id)}
+                                disabled={savingCred}
+                                style={{ background: 'var(--primary)', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <Save size={14} /> {savingCred ? '...' : 'Guardar'}
+                              </button>
+                              <button
+                                onClick={() => setInlineCredId(null)}
+                                style={{ background: 'var(--bg-color)', color: 'var(--text-muted)', border: '1px solid var(--glass-border)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer' }}
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => handleStartInlineCred(op)}
+                              style={{ background: 'transparent', border: '1px solid var(--glass-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 600 }}
+                            >
+                              <Edit3 size={14} /> Editar
+                            </button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+                {filteredOperadores.length === 0 && (
+                  <tr>
+                    <td colSpan={6} style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                      No se encontraron operadores.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

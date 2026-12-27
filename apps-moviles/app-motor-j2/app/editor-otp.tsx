@@ -11,6 +11,16 @@ import * as Sharing from 'expo-sharing';
 import { supabase } from '../src/services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SyncManager } from '../src/services/SyncManager';
+import { calcularPaxPromedioDia } from '../src/utils/paxPromedioDia';
+import IncidenciasBubble from '../src/components/IncidenciasBubble';
+import {
+  AUTO_BUS_HIGHLIGHT_COLOR,
+  buildAutobusSet,
+  cleanEcoNum,
+  isAutobusEco,
+  applyAutoBusHighlightToRows,
+  resolveEcoHighlight,
+} from '../src/utils/autobusUtils';
 
 const getLocalDateISO = (d: Date = new Date()) => {
   try {
@@ -153,6 +163,7 @@ export default function EditorOTPScreen() {
   const [saving, setSaving] = useState(false);
   const [plantillaName, setPlantillaName] = useState('');
   const [tipoRolName, setTipoRolName] = useState('');
+  const [tableFecha, setTableFecha] = useState<string>(() => getLocalDateISO());
   const [rows, setRows] = useState<any[]>([]);
   const swipeableRefs = useRef(new Map());
   const lastLocalEditRef = useRef<number>(0);
@@ -224,8 +235,17 @@ export default function EditorOTPScreen() {
     setExpandedRowId(expandedRowId === id ? null : id);
   };
 
-  const isIndios = plantillaName.toLowerCase().includes('indios');
-  const isLagos = plantillaName.toLowerCase().includes('lagos');
+  const lowerBase = plantillaName.toLowerCase();
+  const isIndios = lowerBase.includes('indios');
+  const isLagos = lowerBase.includes('lagos') || lowerBase.includes('lago');
+  const isJardines = lowerBase.includes('jardines') || lowerBase.includes('jardin');
+  const isPuente = lowerBase.includes('puente') || lowerBase.includes('mexiquense');
+  // RUTA solo en Nuevos Paseos y Jardines (Lagos 2, Puente Mexiquense e Indios Verdes no llevan RUTA)
+  const showRuta = !isIndios && !isLagos && !isPuente;
+  // PAX en Indios Verdes, Lagos 2, Jardines y Puente Mexiquense
+  const showPax = isIndios || isLagos || isJardines || isPuente;
+  // ABORX (pasajeros que abordan en esa parada) en Lagos 2, Jardines y Puente Mexiquense
+  const showAborx = isLagos || isJardines || isPuente;
   
   // Marcatextos (solo 3 colores: Azul, Amarillo, Rojo)
   const [activeColor, setActiveColor] = useState<string | null>(null);
@@ -239,10 +259,12 @@ export default function EditorOTPScreen() {
   const getBaseColor = (name: string) => {
     const lower = (name || '').toLowerCase();
     
-    // Las 3 bases reales
+    // Las 5 bases OTP
     if (lower.includes('indios verdes')) return '#00502A'; // Verde oscuro muy legible
     if (lower.includes('paseos del lago 2') || lower.includes('lagos')) return '#1D4ED8'; // Azul (Lagos 2)
     if (lower.includes('nuevos paseos')) return '#A04000'; // Naranja oscuro / Óxido
+    if (lower.includes('jardines') || lower.includes('jardin')) return '#6D28D9'; // Morado oscuro (Jardines)
+    if (lower.includes('puente') || lower.includes('mexiquense')) return '#9F1239'; // Guinda / Vino (Puente Mexiquense)
     
     // Color por defecto si no coincide exactamente pero contiene palabras clave
     if (lower.includes('indios')) return '#00502A';
@@ -258,7 +280,7 @@ export default function EditorOTPScreen() {
       const loadedUnidades = await fetchUnidades();
       if (rol_id) {
         // Viendo o editando un OTP existente
-        await fetchRol();
+        await fetchRol(loadedUnidades);
       } else if (source_rol_id) {
         // Creando uno nuevo basado en un Rol Oficial
         await fetchSourceRol(loadedUnidades);
@@ -278,6 +300,18 @@ export default function EditorOTPScreen() {
 
   const performAutoSave = async () => {
     if (savingRef.current || isReadOnly || !isAllowedToEdit || loading || rows.length === 0) return;
+    if (showAborx) {
+      const hasMidEditViolation = rows.some(r => {
+        if (r.isGhost) return false;
+        const aStr = String(r.aborx ?? '').trim();
+        const pStr = String(r.pax ?? '').trim();
+        if (!aStr || !pStr) return false;
+        const a = parseInt(aStr, 10);
+        const p = parseInt(pStr, 10);
+        return !isNaN(a) && !isNaN(p) && a > 0 && p < a;
+      });
+      if (hasMidEditViolation) return;
+    }
     try {
       let currentUser = await AsyncStorage.getItem('apolo11_user_name');
       if (!currentUser || currentUser.toLowerCase() === 'tablerista') {
@@ -339,84 +373,12 @@ export default function EditorOTPScreen() {
     return [];
   };
 
-  const fetchPaxPromedioDia = async (baseName: string, fechaStr?: string, rolName?: string) => {
-    try {
-      if (!baseName) return;
-      const targetDate = fechaStr && fechaStr.includes('-') ? new Date(fechaStr + 'T12:00:00') : new Date();
-      const targetDayOfWeek = targetDate.getDay();
-      const targetDateStr = fechaStr && fechaStr.includes('-') ? fechaStr : getLocalDateISO();
-
-      const twoMonthsAgo = new Date();
-      twoMonthsAgo.setDate(twoMonthsAgo.getDate() - 60);
-      const dateLimitStr = getLocalDateISO(twoMonthsAgo);
-
-      const { data } = await supabase
-        .from('roles_del_dia')
-        .select('fecha, rows, creado_por, plantillas_predeterminadas(name)')
-        .gte('fecha', dateLimitStr)
-        .lt('fecha', targetDateStr)
-        .ilike('creado_por', '[OTP]%');
-
-      if (!data || data.length === 0) {
-        setPaxPromedioDia(0);
-        return;
-      }
-
-      const matchingRoles = data.filter(d => {
-        const parts = d.creado_por?.split('|') || [];
-        const bName = parts.length > 1 ? parts[1].trim() : ((d.plantillas_predeterminadas as any)?.name || '');
-        const rName = parts.length > 2 ? parts[2].trim() : ((d.plantillas_predeterminadas as any)?.name || '');
-        
-        // 1. Coincidencia de Base
-        if (!bName.toLowerCase().includes(baseName.toLowerCase()) && !baseName.toLowerCase().includes(bName.toLowerCase())) {
-          return false;
-        }
-
-        // 2. Coincidencia de Rol (Mismo tipo de rol e.g. Entre Semana, Sabatino, Dominical)
-        const targetRol = (rolName || tipoRolName || '').toLowerCase();
-        const currentRol = rName.toLowerCase();
-        if (targetRol.includes('entre semana') && !currentRol.includes('entre semana')) return false;
-        if (targetRol.includes('sabatino') && !currentRol.includes('sabatino')) return false;
-        if (targetRol.includes('dominical') && !currentRol.includes('dominical')) return false;
-        if (!targetRol.includes('entre semana') && !targetRol.includes('sabatino') && !targetRol.includes('dominical') && targetRol !== '') {
-          if (!currentRol.includes(targetRol) && !targetRol.includes(currentRol)) return false;
-        }
-
-        // 3. Coincidencia de Día de la semana y estrictamente fechas anteriores a la actual
-        if (!d.fecha || !d.fecha.includes('-')) return false;
-        if (d.fecha >= targetDateStr) return false;
-        const dDate = new Date(d.fecha + 'T12:00:00');
-        return dDate.getDay() === targetDayOfWeek;
-      });
-
-      if (matchingRoles.length === 0) {
-        setPaxPromedioDia(0);
-        return;
-      }
-
-      // Agrupar por fecha única para sumar todas las tablas creadas en ese mismo día
-      const paxPorFecha: { [fecha: string]: number } = {};
-      matchingRoles.forEach(r => {
-        const rRows = r.rows || [];
-        const sumThisRol = rRows.reduce((sum: number, row: any) => {
-          const p = parseInt(String(row.pax || '').replace(/[^0-9]/g, ''));
-          return sum + (!isNaN(p) ? p : 0);
-        }, 0);
-        if (!paxPorFecha[r.fecha]) paxPorFecha[r.fecha] = 0;
-        paxPorFecha[r.fecha] += sumThisRol;
-      });
-
-      const fechas = Object.keys(paxPorFecha).sort();
-      const recentFechas = fechas.slice(-5); // Tomamos solo de 4 a 6 días recientes (5 fechas más recientes)
-      const totalPaxSum = recentFechas.reduce((sum, f) => sum + paxPorFecha[f], 0);
-      const prom = recentFechas.length > 0 ? Math.round(totalPaxSum / recentFechas.length) : 0;
-      setPaxPromedioDia(prom);
-    } catch (e) {
-      console.log('Error calculando pax promedio dia:', e);
-    }
+  const fetchPaxPromedioDia = async (baseName: string, fechaStr?: string, _rolName?: string) => {
+    const prom = await calcularPaxPromedioDia(baseName, fechaStr);
+    setPaxPromedioDia(prom);
   };
 
-  const fetchRol = async () => {
+  const fetchRol = async (loadedUnidades: any[] = []) => {
     const { data, error } = await supabase.from('roles_del_dia').select('*, plantillas_predeterminadas(name)').eq('id', rol_id).single();
     if (error || !data) {
       alert('Esta proyección ya no existe o fue eliminada.');
@@ -431,21 +393,23 @@ export default function EditorOTPScreen() {
     
     setPlantillaName(baseToUse);
     setTipoRolName(savedTipoRol);
+    if (data.fecha) setTableFecha(data.fecha);
     
     let rawCreador = parts[0]?.replace('[OTP]', '').trim() || '';
     if (!rawCreador || rawCreador.toLowerCase() === 'tablerista') {
       rawCreador = 'Emiliano';
     }
     setCreadorName(`[OTP] ${rawCreador}`);
-    setRows(data.rows || []);
+    const busSet = buildAutobusSet(loadedUnidades.length > 0 ? loadedUnidades : unidadesList);
+    setRows(applyAutoBusHighlightToRows(data.rows || [], busSet));
     await fetchPaxPromedioDia(baseToUse, data.fecha, savedTipoRol);
     
-    // Validar permisos: Solo el creador o un admin (nivel 10) pueden editar
+    // Validar permisos: Solo el creador o un admin (nivel 9 o 10) pueden editar
     const currentName = await AsyncStorage.getItem('apolo11_user_name');
     const uLevel = await AsyncStorage.getItem('apolo11_user_level');
     const levelNum = uLevel ? parseInt(uLevel) : 0;
     
-    if (levelNum < 10 && currentName !== rawCreador) {
+    if (levelNum < 9 && currentName !== rawCreador) {
        setIsAllowedToEdit(false);
        if (!isReadOnly) {
           alert('Solo el administrador o el creador original puede editar esta hoja. Activando Modo Lectura.');
@@ -476,9 +440,26 @@ export default function EditorOTPScreen() {
     }
     setCreadorName(`[OTP] ${currentUser}`);
     
-    let processedRows = data.rows || [];
+    let processedRows = (data.rows || []).filter((r: any) => r && !r.__rolMeta);
+    const effectiveLower = effectiveBase.toLowerCase();
+
+    const shiftRowsTime = (list: any[], addMinutes: number, keepRuta: boolean = false) =>
+      list.map((r: any) => {
+        let newTime = r.horario;
+        if (r.horario && r.horario.includes(':')) {
+          const [h, m] = r.horario.split(':').map(Number);
+          if (!isNaN(h) && !isNaN(m)) {
+            const date = new Date(2000, 0, 1, h, m);
+            date.setMinutes(date.getMinutes() + addMinutes);
+            const newH = String(date.getHours()).padStart(2, '0');
+            const newM = String(date.getMinutes()).padStart(2, '0');
+            newTime = `${newH}:${newM}`;
+          }
+        }
+        return { ...r, horario: newTime, ruta: keepRuta ? (r.ruta || 'MEX') : '' };
+      });
     
-    if (effectiveBase.toLowerCase().includes('indios')) {
+    if (effectiveLower.includes('indios')) {
       // Indios Verdes: Filtrar autobuses, usar todas las demás, iniciando 05:30, frec 20 min
       processedRows = processedRows.filter((r: any) => {
         if (!r.eco) return true; // Si no tiene eco, lo dejamos
@@ -502,25 +483,18 @@ export default function EditorOTPScreen() {
           ruta: '' 
         };
       });
-    } else if (effectiveBase.toLowerCase().includes('lagos')) {
-      // Lagos 2: +20 mins de tiempo
-      processedRows = processedRows.map((r: any) => {
-        let newTime = r.horario;
-        if (r.horario && r.horario.includes(':')) {
-          const [h, m] = r.horario.split(':').map(Number);
-          if (!isNaN(h) && !isNaN(m)) {
-            const date = new Date(2000, 0, 1, h, m);
-            date.setMinutes(date.getMinutes() + 20);
-            const newH = String(date.getHours()).padStart(2, '0');
-            const newM = String(date.getMinutes()).padStart(2, '0');
-            newTime = `${newH}:${newM}`;
-          }
-        }
-        return { ...r, horario: newTime, ruta: '' };
-      });
+    } else if (effectiveLower.includes('jardin')) {
+      // Jardines: +12 mins desde Rol Oficial (conserva MEX/REY)
+      processedRows = shiftRowsTime(processedRows, 12, true);
+    } else if (effectiveLower.includes('lagos') || effectiveLower.includes('lago')) {
+      // Lagos 2: +20 mins desde Rol Oficial
+      processedRows = shiftRowsTime(processedRows, 20, false);
+    } else if (effectiveLower.includes('puente') || effectiveLower.includes('mexiquense')) {
+      // Puente Mexiquense: +50 mins desde Rol Oficial
+      processedRows = shiftRowsTime(processedRows, 50, false);
     } else {
-      // Nuevos Paseos y otros: Carga exactamente igual
-      processedRows = processedRows.map((r: any) => ({ ...r, ruta: '' }));
+      // Nuevos Paseos y otros: Carga exactamente igual (conserva MEX/REY del Rol)
+      processedRows = processedRows.map((r: any) => ({ ...r, ruta: r.ruta || 'MEX' }));
     }
 
     // Re-indexar y limpiar
@@ -529,12 +503,16 @@ export default function EditorOTPScreen() {
       if (!r.ruta) r.ruta = 'MEX';
       if (r.observaciones === undefined) r.observaciones = '';
       if (r.pax === undefined) r.pax = '';
+      if (r.aborx === undefined) r.aborx = '';
       
-      // Solo borrar marcatextos si la base es Indios Verdes
-      if (effectiveBase.toLowerCase().includes('indios')) {
+      // Solo borrar marcatextos si la base es Indios Verdes; en el resto marcar autobuses automáticamente
+      if (effectiveLower.includes('indios')) {
         r.highlightColor = null; 
       }
     });
+
+    const busSet = buildAutobusSet(loadedUnidades);
+    processedRows = applyAutoBusHighlightToRows(processedRows, busSet);
 
     if (processedRows.length > 0) {
       processedRows[0].frec = 'I.F.';
@@ -636,7 +614,11 @@ export default function EditorOTPScreen() {
   const handleUpdateECO = (id: string, text: string) => {
     if (isReadOnly || !isAllowedToEdit) return;
     lastLocalEditRef.current = Date.now();
-    setRows(prev => prev.map(r => r.id === id ? { ...r, eco: text } : r));
+    setRows(prev => prev.map(r => r.id === id ? {
+      ...r,
+      eco: text,
+      highlightColor: resolveEcoHighlight(r.eco, text, r.highlightColor, autobusEcosSet),
+    } : r));
   };
 
   const handleToggleRuta = (id: string) => {
@@ -700,7 +682,7 @@ export default function EditorOTPScreen() {
     setSelectedRowIdForObs(null);
   };
 
-  const handleUpdateField = (id: string, field: 'frec' | 'horario' | 'eco' | 'ruta' | 'observaciones' | 'pax', text: string) => {
+  const handleUpdateField = (id: string, field: 'frec' | 'horario' | 'eco' | 'ruta' | 'observaciones' | 'pax' | 'aborx', text: string) => {
     if (isReadOnly || !isAllowedToEdit) return;
     lastLocalEditRef.current = Date.now();
     let formattedText = text;
@@ -709,7 +691,7 @@ export default function EditorOTPScreen() {
     }
     if (field === 'eco') {
       formattedText = text.replace(/[^0-9]/g, '');
-    } else if (field === 'pax') {
+    } else if (field === 'pax' || field === 'aborx') {
       let clean = text.replace(/[^0-9]/g, '').slice(0, 2);
       if (clean !== '') {
         let num = parseInt(clean, 10);
@@ -726,6 +708,9 @@ export default function EditorOTPScreen() {
       const updatedRows = prevRows.map(r => {
         if (r.id === id) {
           let modified = { ...r, [field]: formattedText };
+          if (field === 'eco') {
+            modified.highlightColor = resolveEcoHighlight(r.eco, formattedText, r.highlightColor, autobusEcosSet);
+          }
           if (field === 'ruta' && formattedText === 'REY') modified.frec = 'S.F.';
           return modified;
         }
@@ -736,6 +721,60 @@ export default function EditorOTPScreen() {
       }
       return updatedRows;
     });
+  };
+
+  // Seguro PAX >= ABORX al salir de la casilla
+  const handleValidatePaxAborx = (id: string, sourceField: 'pax' | 'aborx') => {
+    if (!showAborx || isReadOnly || !isAllowedToEdit) return;
+    const target = rows.find(r => r.id === id);
+    if (!target || target.isGhost) return;
+
+    const aborxStr = String(target.aborx ?? '').trim();
+    const paxStr = String(target.pax ?? '').trim();
+    if (!aborxStr) return;
+
+    const aborxNum = parseInt(aborxStr, 10);
+    if (isNaN(aborxNum) || aborxNum <= 0) return;
+
+    if (paxStr === '') {
+      // Si el usuario estaba en PAX y lo dejó vacío o borró con ABORX > 0, no forzamos hasta guardar si apenas venía de ABORX
+      if (sourceField === 'pax') {
+        lastLocalEditRef.current = Date.now();
+        setRows(prev => prev.map(r => r.id === id ? { ...r, pax: String(aborxNum) } : r));
+        Alert.alert(
+          'Seguro PAX ≥ ABORX',
+          `En el turno #${target.no}, PAX debe ser igual o mayor que ABORX (${aborxNum}). Se ajustó PAX a ${aborxNum}.`
+        );
+      }
+      return;
+    }
+
+    const paxNum = parseInt(paxStr, 10);
+    if (!isNaN(paxNum) && paxNum < aborxNum) {
+      lastLocalEditRef.current = Date.now();
+      setRows(prev => prev.map(r => r.id === id ? { ...r, pax: String(aborxNum) } : r));
+      Alert.alert(
+        'Seguro PAX ≥ ABORX',
+        `En el turno #${target.no}, PAX (${paxNum}) nunca puede ser menor que ABORX (${aborxNum}). Se ajustó PAX a ${aborxNum}.`
+      );
+    }
+  };
+
+  const findInvalidPaxAborxRow = (list: any[]) => {
+    if (!showAborx) return null;
+    for (const r of list) {
+      if (r.isGhost) continue;
+      const aborxStr = String(r.aborx ?? '').trim();
+      if (!aborxStr) continue;
+      const aborxNum = parseInt(aborxStr, 10);
+      if (isNaN(aborxNum) || aborxNum <= 0) continue;
+      const paxStr = String(r.pax ?? '').trim();
+      const paxNum = paxStr === '' ? NaN : parseInt(paxStr, 10);
+      if (isNaN(paxNum) || paxNum < aborxNum) {
+        return { row: r, aborxNum, paxStr };
+      }
+    }
+    return null;
   };
 
   const handleAdjustTime = (id: string, minutesToAdd: number) => {
@@ -790,7 +829,7 @@ export default function EditorOTPScreen() {
     lastLocalEditRef.current = Date.now();
     setRows(prevRows => {
       const prevFrec = prevRows[index] ? (prevRows[index].frec === 'I.F.' ? '15' : prevRows[index].frec) : '15';
-      const newRow = { id: Date.now().toString() + Math.random().toString(36).slice(2, 6), no: 0, frec: prevFrec, horario: '--:--', eco: '', ruta: 'MEX', observaciones: '', pax: '' };
+      const newRow = { id: Date.now().toString() + Math.random().toString(36).slice(2, 6), no: 0, frec: prevFrec, horario: '--:--', eco: '', ruta: 'MEX', observaciones: '', pax: '', aborx: '' };
       const newRows = [...prevRows];
       newRows.splice(index + 1, 0, newRow);
       return calculateTimes(newRows, index, 'frec');
@@ -812,8 +851,8 @@ export default function EditorOTPScreen() {
       const ecoStr = (r.eco || '').trim();
       
       if (ecoStr) {
-        // Ignoramos autobuses (highlightColor) y S.F. para la detección de la vuelta
-        const isAutobus = !!r.highlightColor;
+        // Ignoramos autobuses (detectados por tipo en BD) y S.F. para la detección de la vuelta
+        const isAutobus = isAutobusEco(r.eco, autobusEcosSet);
         const isSF = r.frec?.toUpperCase() === 'S.F.';
         
         if (!isAutobus && !isSF) {
@@ -829,8 +868,8 @@ export default function EditorOTPScreen() {
 
     let rowsToClone = currentRows.slice(startCloneIndex);
 
-    // Filtrar autobuses (marcatextos) y unidades con S.F. al momento de clonar
-    rowsToClone = rowsToClone.filter(r => !r.highlightColor && r.frec?.toUpperCase() !== 'S.F.');
+    // Filtrar autobuses reales (BD) y unidades con S.F. al momento de clonar
+    rowsToClone = rowsToClone.filter(r => !isAutobusEco(r.eco, autobusEcosSet) && r.frec?.toUpperCase() !== 'S.F.');
     
     if (rowsToClone.length === 0) {
       Alert.alert('Aviso', 'No hay unidades válidas en la última vuelta para duplicar (todas son autobuses o S.F.).');
@@ -857,6 +896,7 @@ export default function EditorOTPScreen() {
         horario: '--:--',
         observaciones: isStartOfRound ? `Vuelta ${roundNumber}` : '',
         pax: '',
+        aborx: '',
         highlightColor: null
       };
     });
@@ -872,12 +912,20 @@ export default function EditorOTPScreen() {
     setRows(prevRows => {
       const lastRow = prevRows[prevRows.length - 1];
       const prevFrec = lastRow ? (lastRow.frec === 'I.F.' ? '15' : lastRow.frec) : '15';
-      const newRow = { id: Date.now().toString() + Math.random().toString(36).slice(2, 6), no: (lastRow?.no || 0) + 1, frec: prevFrec, horario: '--:--', eco: '', ruta: 'MEX', observaciones: '', pax: '' };
+      const newRow = { id: Date.now().toString() + Math.random().toString(36).slice(2, 6), no: (lastRow?.no || 0) + 1, frec: prevFrec, horario: '--:--', eco: '', ruta: 'MEX', observaciones: '', pax: '', aborx: '' };
       return calculateTimes([...prevRows, newRow], Math.max(0, prevRows.length - 1), 'frec');
     });
   };
 
   const handleSaveOTP = async () => {
+    const invalid = findInvalidPaxAborxRow(rows);
+    if (invalid) {
+      Alert.alert(
+        'Seguro PAX ≥ ABORX',
+        `En el turno #${invalid.row.no}, PAX (${invalid.paxStr || 'vacío'}) no puede ser menor que ABORX (${invalid.aborxNum}). Corrige el valor antes de guardar.`
+      );
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     let errorObj = null;
@@ -939,6 +987,14 @@ export default function EditorOTPScreen() {
   };
 
   const exportToWhatsApp = async () => {
+    const invalid = findInvalidPaxAborxRow(rows);
+    if (invalid) {
+      Alert.alert(
+        'Seguro PAX ≥ ABORX',
+        `En el turno #${invalid.row.no}, PAX (${invalid.paxStr || 'vacío'}) no puede ser menor que ABORX (${invalid.aborxNum}). Corrige el valor antes de exportar.`
+      );
+      return;
+    }
     let cleanTablerista = creadorName.replace('[OTP] ', '').trim();
     if (!cleanTablerista || cleanTablerista.toLowerCase() === 'tablerista') {
       cleanTablerista = 'Emiliano';
@@ -953,6 +1009,9 @@ export default function EditorOTPScreen() {
       baseColor,
       isIndios,
       isLagos,
+      showRuta,
+      showPax,
+      showAborx,
       unidadesMap,
       rows,
     };
@@ -985,8 +1044,9 @@ export default function EditorOTPScreen() {
     }, 600);
   };
 
-  // Cálculo de Frecuencia Promedio, Pasajeros Totales, Capacidad Proyectada y Mapa de Unidades
-  const { frecPromedioMin, pasajerosTotales, capacidadRestante, proyeccionTotalPax, unidadesMap } = React.useMemo(() => {
+  // Cálculo de Frecuencia Promedio, Pasajeros Totales, Total ABORX, Capacidad Proyectada, Autobuses detectados y Mapa de Unidades
+  const { frecPromedioMin, pasajerosTotales, totalAborx, capacidadRestante, proyeccionTotalPax, unidadesMap, autobusEcosSet, autobusesCount, totalUnidadesCount } = React.useMemo(() => {
+    const busSet = buildAutobusSet(unidadesList);
     // Construir mapa de unidades por número ECO para búsqueda rápida O(1)
     const uMap: { [ecoNum: string]: number } = {};
     (unidadesList || []).forEach(u => {
@@ -1000,13 +1060,25 @@ export default function EditorOTPScreen() {
     });
 
     if (!rows || rows.length === 0) {
-      return { frecPromedioMin: 0, pasajerosTotales: 0, capacidadRestante: 0, proyeccionTotalPax: 0, unidadesMap: uMap };
+      return { frecPromedioMin: 0, pasajerosTotales: 0, totalAborx: 0, capacidadRestante: 0, proyeccionTotalPax: 0, unidadesMap: uMap, autobusEcosSet: busSet, autobusesCount: 0, totalUnidadesCount: 0 };
     }
 
-    // 1. Calcular Pasajeros Totales (suma de todos los pax escritos en las unidades)
+    const activeUnidadesSet = new Set(
+      rows.filter(r => !r.isGhost && cleanEcoNum(r.eco)).map(r => cleanEcoNum(r.eco))
+    );
+    const activeAutobusesSet = new Set(
+      Array.from(activeUnidadesSet).filter(ecoNum => busSet.has(ecoNum))
+    );
+
+    // 1. Calcular Pasajeros Totales (PAX ya es el total final) y Total ABORX aparte (informativo)
     const totalPax = rows.reduce((acc, r) => {
       const p = parseInt(String(r.pax || '').replace(/[^0-9]/g, ''));
       return acc + (!isNaN(p) ? p : 0);
+    }, 0);
+
+    const sumAborx = rows.reduce((acc, r) => {
+      const a = parseInt(String(r.aborx || '').replace(/[^0-9]/g, ''));
+      return acc + (!isNaN(a) ? a : 0);
     }, 0);
 
     // 2. Encontrar el índice de la última unidad que tenga escritos pasajeros (> 0 o texto numérico válido)
@@ -1051,9 +1123,13 @@ export default function EditorOTPScreen() {
     return { 
       frecPromedioMin: frecProm, 
       pasajerosTotales: totalPax,
+      totalAborx: sumAborx,
       capacidadRestante: capRest,
       proyeccionTotalPax: totalPax + capRest,
-      unidadesMap: uMap
+      unidadesMap: uMap,
+      autobusEcosSet: busSet,
+      autobusesCount: activeAutobusesSet.size,
+      totalUnidadesCount: activeUnidadesSet.size,
     };
   }, [rows, unidadesList]);
 
@@ -1120,7 +1196,7 @@ export default function EditorOTPScreen() {
                 <View style={{ alignItems: 'center', flex: 1 }}>
                   <Text style={{ color: 'rgba(255, 255, 255, 0.85)', fontSize: 6.5, fontWeight: 'bold' }}>T. AUTOBUSES</Text>
                   <Text style={{ color: theme.headerText, fontSize: 9.5, fontWeight: 'bold' }}>
-                    {new Set(rows.filter(r => r.eco && r.highlightColor).map(r => r.eco)).size} / {new Set(rows.filter(r => r.eco).map(r => r.eco)).size}
+                    {autobusesCount} / {totalUnidadesCount}
                   </Text>
                 </View>
                 <View style={{ width: 1, height: 15, backgroundColor: 'rgba(255, 255, 255, 0.3)', opacity: 0.4 }} />
@@ -1132,7 +1208,7 @@ export default function EditorOTPScreen() {
                 </View>
               </View>
 
-              {/* Hilera 2: Proyección y Cierre (Promedio del Día vs Capacidad Proyectada) */}
+              {/* Hilera 2: Proyección y Cierre (Promedio del Día, Capacidad Proyectada y Total ABORX si aplica) */}
               <View style={{ flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingTop: 2 }}>
                 <View style={{ alignItems: 'center', flex: 1 }}>
                   <Text style={{ color: 'rgba(255, 255, 255, 0.85)', fontSize: 6.5, fontWeight: 'bold' }}>PROM. DEL DÍA</Text>
@@ -1147,6 +1223,17 @@ export default function EditorOTPScreen() {
                     {proyeccionTotalPax} pax
                   </Text>
                 </View>
+                {showAborx && (
+                  <>
+                    <View style={{ width: 1, height: 15, backgroundColor: 'rgba(255, 255, 255, 0.3)', opacity: 0.4 }} />
+                    <View style={{ alignItems: 'center', flex: 1 }}>
+                      <Text style={{ color: 'rgba(255, 255, 255, 0.85)', fontSize: 6.5, fontWeight: 'bold' }}>TOTAL ABORX</Text>
+                      <Text style={{ color: theme.headerText, fontSize: 9.5, fontWeight: 'bold' }}>
+                        {totalAborx} pax
+                      </Text>
+                    </View>
+                  </>
+                )}
               </View>
             </View>
           </View>
@@ -1154,13 +1241,14 @@ export default function EditorOTPScreen() {
 
         {!isExporting && (
           <View style={{ flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 6, backgroundColor: theme.surface, borderBottomWidth: 1, borderBottomColor: theme.border, alignItems: 'center' }}>
-            <View style={{ flex: 0.4 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>NO.</Text></View>
-            <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>FREC</Text></View>
-            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>HORA</Text></View>
-            <View style={{ flex: 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.text}]}>ECO</Text></View>
-            {!isIndios && <View style={{ flex: 0.75, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>RUTA</Text></View>}
-            {(isIndios || isLagos) && <View style={{ flex: 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>PAX</Text></View>}
-            <View style={{ flex: 0.5, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>OBS</Text></View>
+            <View style={{ flex: showRuta && showAborx ? 0.35 : 0.4 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>NO.</Text></View>
+            <View style={{ flex: showRuta && showAborx ? 0.5 : 0.55, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>FREC</Text></View>
+            <View style={{ flex: showRuta && showAborx ? 0.8 : 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>HORA</Text></View>
+            <View style={{ flex: showRuta && showAborx ? 0.78 : 0.85, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.text}]}>ECO</Text></View>
+            {showRuta && <View style={{ flex: showAborx ? 0.65 : 0.75, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>RUTA</Text></View>}
+            {showAborx && <View style={{ flex: showRuta ? 0.55 : 0.6, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.primary}]}>ABORX</Text></View>}
+            {showPax && <View style={{ flex: showRuta && showAborx ? 0.52 : 0.58, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>PAX</Text></View>}
+            <View style={{ flex: showRuta && showAborx ? 0.42 : 0.5, paddingHorizontal: 1 }}><Text style={[styles.th, {fontSize: 7.5, color: theme.textMuted}]}>OBS</Text></View>
           </View>
         )}
 
@@ -1217,9 +1305,10 @@ export default function EditorOTPScreen() {
                           <Text style={{ flex: 0.5, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>FREC</Text>
                           <Text style={{ flex: 0.8, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>HORA</Text>
                           <Text style={{ flex: 0.8, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>ECO</Text>
-                          {!isIndios && <Text style={{ flex: 0.8, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>RUTA</Text>}
-                          {(isIndios || isLagos) && <Text style={{ flex: 0.5, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>PAX</Text>}
-                          <Text style={{ flex: (isIndios || !isLagos) ? 2.2 : 1.6, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>OBS</Text>
+                          {showRuta && <Text style={{ flex: 0.7, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>RUTA</Text>}
+                          {showAborx && <Text style={{ flex: 0.65, color: '#ffffff', fontWeight: '900', fontSize: 10, textAlign: 'center' }}>ABORX</Text>}
+                          {showPax && <Text style={{ flex: 0.5, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>PAX</Text>}
+                          <Text style={{ flex: showRuta && showAborx ? 1.3 : showAborx ? 1.7 : 2.2, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>OBS</Text>
                         </View>
                         {rows.slice(0, Math.ceil(rows.length / 2)).map((row) => (
                           <View key={row.id} style={[{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: baseColor, paddingVertical: 6, alignItems: 'center' }, row.es_manual && { borderWidth: 2, borderColor: '#ef4444', borderStyle: 'dashed', borderRadius: 4, marginVertical: 2 }, row.isGhost && { opacity: 0.35 }]}>
@@ -1227,21 +1316,28 @@ export default function EditorOTPScreen() {
                             <Text style={{ flex: 0.5, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
                             <Text style={{ flex: 0.8, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
                             <Text style={{ flex: 0.8, color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.eco || '-'}</Text>
-                            {!isIndios && <Text style={{ flex: 0.8, color: row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082', fontSize: 11, textAlign: 'center', fontWeight: '900' }}>{row.ruta || '-'}</Text>}
-                            {(isIndios || isLagos) && (
+                            {showRuta && <Text style={{ flex: 0.7, color: row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082', fontSize: 11, textAlign: 'center', fontWeight: '900' }}>{row.ruta || '-'}</Text>}
+                            {showAborx && (
+                              <View style={{ flex: 0.65, alignItems: 'center', justifyContent: 'center' }}>
+                                <Text style={{ color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>
+                                  {row.aborx || '-'}
+                                </Text>
+                              </View>
+                            )}
+                            {showPax && (
                               <View style={{ flex: 0.5, alignItems: 'center', justifyContent: 'center' }}>
                                 <Text style={{ color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>
                                   {row.pax || '-'}
                                 </Text>
                               </View>
                             )}
-                            <View style={{ flex: (isIndios || !isLagos) ? 2.2 : 1.6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
+                            <View style={{ flex: showRuta && showAborx ? 1.3 : showAborx ? 1.7 : 2.2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
                               {row.observaciones ? (
                                 <Text style={{ color: '#0f172a', fontSize: 11, textAlign: 'center', flexShrink: 1, flexWrap: 'wrap', fontWeight: '900' }}>
                                   {row.observaciones}
                                 </Text>
                               ) : null}
-                              {(isIndios || isLagos) && (() => {
+                              {showPax && (() => {
                                 const ecoClean = String(row.eco || '').replace(/[^0-9]/g, '');
                                 const unitCap = ecoClean ? (unidadesMap[ecoClean] || 0) : 0;
                                 const hasWrittenPax = row.pax !== undefined && row.pax !== null && String(row.pax).trim() !== '';
@@ -1273,34 +1369,42 @@ export default function EditorOTPScreen() {
                         <View style={{ flex: 1 }}>
                           <View style={{ flexDirection: 'row', backgroundColor: baseColor, borderBottomWidth: 2, borderColor: theme.text, paddingVertical: 8, marginBottom: 8, alignItems: 'flex-end' }}>
                             <Text style={{ flex: 0.4, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>NO.</Text>
-                            <Text style={{ flex: 0.6, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>FREC</Text>
-                            <Text style={{ flex: 1, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>HORA</Text>
-                            <Text style={{ flex: 1, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>ECO</Text>
-                            {!isIndios && <Text style={{ flex: 0.8, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>RUTA</Text>}
-                            {(isIndios || isLagos) && <Text style={{ flex: 0.5, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>PAX</Text>}
-                            <Text style={{ flex: (isIndios || !isLagos) ? 2.2 : 1.6, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>OBS</Text>
+                            <Text style={{ flex: 0.5, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>FREC</Text>
+                            <Text style={{ flex: 0.8, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>HORA</Text>
+                            <Text style={{ flex: 0.8, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>ECO</Text>
+                            {showRuta && <Text style={{ flex: 0.7, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>RUTA</Text>}
+                            {showAborx && <Text style={{ flex: 0.65, color: '#ffffff', fontWeight: '900', fontSize: 10, textAlign: 'center' }}>ABORX</Text>}
+                            {showPax && <Text style={{ flex: 0.5, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>PAX</Text>}
+                            <Text style={{ flex: showRuta && showAborx ? 1.3 : showAborx ? 1.7 : 2.2, color: '#ffffff', fontWeight: '900', fontSize: 11, textAlign: 'center' }}>OBS</Text>
                           </View>
                           {rows.slice(Math.ceil(rows.length / 2)).map((row) => (
                             <View key={row.id} style={[{ flexDirection: 'row', backgroundColor: row.highlightColor ? `${row.highlightColor}60` : 'transparent', borderBottomWidth: 1, borderColor: baseColor, paddingVertical: 6, alignItems: 'center' }, row.es_manual && { borderWidth: 2, borderColor: '#ef4444', borderStyle: 'dashed', borderRadius: 4, marginVertical: 2 }, row.isGhost && { opacity: 0.35 }]}>
                               {renderTurnoIndicator(row, false, true)}
-                              <Text style={{ flex: 0.6, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
-                              <Text style={{ flex: 1, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
-                              <Text style={{ flex: 1, color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.eco || '-'}</Text>
-                              {!isIndios && <Text style={{ flex: 0.8, color: row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082', fontSize: 11, textAlign: 'center', fontWeight: '900' }}>{row.ruta || '-'}</Text>}
-                              {(isIndios || isLagos) && (
+                              <Text style={{ flex: 0.5, color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.frec}</Text>
+                              <Text style={{ flex: 0.8, color: '#000000', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.horario}</Text>
+                              <Text style={{ flex: 0.8, color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>{row.eco || '-'}</Text>
+                              {showRuta && <Text style={{ flex: 0.7, color: row.ruta === 'MEX' ? '#008000' : row.ruta === 'REY' ? '#D22B2B' : '#4B0082', fontSize: 11, textAlign: 'center', fontWeight: '900' }}>{row.ruta || '-'}</Text>}
+                              {showAborx && (
+                              <View style={{ flex: 0.65, alignItems: 'center', justifyContent: 'center' }}>
+                                <Text style={{ color: baseColor, fontSize: 13, textAlign: 'center', fontWeight: '900' }}>
+                                  {row.aborx || '-'}
+                                </Text>
+                              </View>
+                              )}
+                              {showPax && (
                               <View style={{ flex: 0.5, alignItems: 'center', justifyContent: 'center' }}>
                                 <Text style={{ color: '#0f172a', fontSize: 13, textAlign: 'center', fontWeight: '900' }}>
                                   {row.pax || '-'}
                                 </Text>
                               </View>
-                            )}
-                              <View style={{ flex: (isIndios || !isLagos) ? 2.2 : 1.6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
+                              )}
+                              <View style={{ flex: showRuta && showAborx ? 1.3 : showAborx ? 1.7 : 2.2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
                                 {row.observaciones ? (
                                   <Text style={{ color: '#0f172a', fontSize: 11, textAlign: 'center', flexShrink: 1, flexWrap: 'wrap', fontWeight: '900' }}>
                                     {row.observaciones}
                                   </Text>
                                 ) : null}
-                                {(isIndios || isLagos) && (() => {
+                                {showPax && (() => {
                                   const ecoClean = String(row.eco || '').replace(/[^0-9]/g, '');
                                   const unitCap = ecoClean ? (unidadesMap[ecoClean] || 0) : 0;
                                   const hasWrittenPax = row.pax !== undefined && row.pax !== null && String(row.pax).trim() !== '';
@@ -1329,12 +1433,17 @@ export default function EditorOTPScreen() {
                       )}
                     </View>
 
-                    {/* Frecuencia Promedio y Total de Pasajeros en Exportación */}
+                    {/* Frecuencia Promedio, Total ABORX y Total de Pasajeros en Exportación */}
                     <View style={{ marginTop: 20, flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 2, borderColor: baseColor, paddingTop: 10 }}>
-                      <Text style={{ color: baseColor, fontSize: 18, fontWeight: '900' }}>
+                      <Text style={{ color: baseColor, fontSize: 17, fontWeight: '900' }}>
                         FREC. PROMEDIO: {frecPromedioMin} MIN
                       </Text>
-                      <Text style={{ color: baseColor, fontSize: 18, fontWeight: '900' }}>
+                      {showAborx && (
+                        <Text style={{ color: baseColor, fontSize: 17, fontWeight: '900' }}>
+                          TOTAL ABORX: {totalAborx}
+                        </Text>
+                      )}
+                      <Text style={{ color: baseColor, fontSize: 17, fontWeight: '900' }}>
                         TOTAL PASAJEROS: {pasajerosTotales}
                       </Text>
                     </View>
@@ -1398,12 +1507,12 @@ export default function EditorOTPScreen() {
                   onPress={() => {
                     if (activeColor) handleApplyColor(row.id);
                   }}
-                  style={{ flex: 0.4, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ flex: showRuta && showAborx ? 0.35 : 0.4, alignItems: 'center', justifyContent: 'center' }}
                 >
                   {renderTurnoIndicator(row, isDarkMode)}
                 </TouchableOpacity>
                 
-                <View style={{ flex: 0.55, paddingHorizontal: 2 }}>
+                <View style={{ flex: showRuta && showAborx ? 0.5 : 0.55, paddingHorizontal: 2 }}>
                   <TouchableOpacity 
                     activeOpacity={0.65}
                     hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -1419,7 +1528,7 @@ export default function EditorOTPScreen() {
                   </TouchableOpacity>
                 </View>
 
-                <View style={{ flex: 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
+                <View style={{ flex: showRuta && showAborx ? 0.8 : 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
                   <ControlledCellInput
                     style={[styles.inputCell, { flex: 1, color: theme.inputText, fontWeight: 'bold', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                     value={row.horario}
@@ -1432,7 +1541,7 @@ export default function EditorOTPScreen() {
                   />
                 </View>
                 
-                <View style={{ flex: 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
+                <View style={{ flex: showRuta && showAborx ? 0.78 : 0.85, paddingHorizontal: 2, justifyContent: 'center' }}>
                   <ControlledCellInput
                     style={[styles.inputCell, { flex: 1, color: theme.inputText, fontWeight: 'bold', paddingVertical: 9, fontSize: 13, textAlign: 'center' }, isReadOnly && { opacity: 0.8, borderColor: 'transparent' }]}
                     value={row.eco ? String(row.eco) : ''}
@@ -1446,8 +1555,8 @@ export default function EditorOTPScreen() {
                   />
                 </View>
 
-                {!isIndios && (
-                  <View style={{ flex: 0.75, paddingHorizontal: 2 }}>
+                {showRuta && (
+                  <View style={{ flex: showAborx ? 0.65 : 0.75, paddingHorizontal: 2 }}>
                     <TouchableOpacity 
                       activeOpacity={0.65}
                       hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -1463,7 +1572,7 @@ export default function EditorOTPScreen() {
                       disabled={isReadOnly}
                     >
                       <Text style={[
-                        { fontWeight: 'bold', textAlign: 'center', fontSize: 13 },
+                        { fontWeight: 'bold', textAlign: 'center', fontSize: showAborx ? 11 : 13 },
                         row.ruta === 'MEX' ? { color: '#10b981' } : row.ruta === 'REY' ? { color: '#ef4444' } : { color: theme.textMuted }
                       ]}>
                         {row.ruta || '---'}
@@ -1472,12 +1581,36 @@ export default function EditorOTPScreen() {
                   </View>
                 )}
 
-                {(isIndios || isLagos) && (
-                  <View style={{ flex: 0.55, paddingHorizontal: 2 }}>
+                {showAborx && (
+                  <View style={{ flex: showRuta ? 0.55 : 0.6, paddingHorizontal: 2 }}>
+                    <ControlledCellInput 
+                      style={[
+                        styles.inputCell, 
+                        { paddingVertical: 9, fontSize: 13, borderColor: theme.primary, color: theme.inputText, fontWeight: 'bold' },
+                        isReadOnly && { opacity: 0.8, borderColor: 'transparent' }
+                      ]}
+                      value={row.aborx !== undefined && row.aborx !== null && String(row.aborx).trim() !== '' ? String(row.aborx) : ''}
+                      onChangeText={(t: string) => handleUpdateField(row.id, 'aborx', t)}
+                      onBlur={() => handleValidatePaxAborx(row.id, 'aborx')}
+                      onFocus={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); toggleExpand(null); }}
+                      editable={!isReadOnly && isAllowedToEdit}
+                      keyboardType="number-pad"
+                      maxLength={2}
+                      placeholder="--"
+                      placeholderTextColor={theme.placeholderText}
+                    />
+                  </View>
+                )}
+
+                {showPax && (
+                  <View style={{ flex: showRuta && showAborx ? 0.52 : 0.58, paddingHorizontal: 2 }}>
                     {(() => {
                       const ecoClean = String(row.eco || '').replace(/[^0-9]/g, '');
                       const unitCap = ecoClean ? (unidadesMap[ecoClean] || 0) : 0;
                       const hasWrittenPax = row.pax !== undefined && row.pax !== null && String(row.pax).trim() !== '';
+                      const aborxNum = row.aborx !== undefined && row.aborx !== null && String(row.aborx).trim() !== '' ? parseInt(String(row.aborx), 10) : 0;
+                      const paxNum = hasWrittenPax ? parseInt(String(row.pax), 10) : NaN;
+                      const isInvalidPax = showAborx && aborxNum > 0 && hasWrittenPax && !isNaN(paxNum) && paxNum < aborxNum;
                       
                       return (
                         <ControlledCellInput 
@@ -1485,10 +1618,12 @@ export default function EditorOTPScreen() {
                             styles.inputCell, 
                             { paddingVertical: 9, fontSize: 13 },
                             hasWrittenPax ? { color: theme.inputText, fontWeight: 'bold' } : { color: theme.placeholderText, fontStyle: 'italic', opacity: unitCap > 0 ? 0.9 : 1 },
+                            isInvalidPax && { borderColor: '#ef4444', borderWidth: 1.5 },
                             isReadOnly && { opacity: 0.8, borderColor: 'transparent' }
                           ]}
                           value={hasWrittenPax ? String(row.pax) : ''}
                           onChangeText={(t: string) => handleUpdateField(row.id, 'pax', t)}
+                          onBlur={() => handleValidatePaxAborx(row.id, 'pax')}
                           onFocus={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); toggleExpand(null); }}
                           editable={!isReadOnly && isAllowedToEdit}
                           keyboardType="number-pad"
@@ -1501,7 +1636,7 @@ export default function EditorOTPScreen() {
                   </View>
                 )}
 
-                <View style={{ flex: 0.5, paddingHorizontal: 1, alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ flex: showRuta && showAborx ? 0.42 : 0.5, paddingHorizontal: 1, alignItems: 'center', justifyContent: 'center' }}>
                   <TouchableOpacity 
                     activeOpacity={0.65}
                     hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
@@ -1639,6 +1774,13 @@ export default function EditorOTPScreen() {
         </Modal>
 
       </SafeAreaView>
+      <IncidenciasBubble
+        baseName={plantillaName}
+        fechaISO={tableFecha}
+        enabled={!isExporting}
+        unidadesList={unidadesList}
+        canEdit={!isReadOnly && isAllowedToEdit}
+      />
       {toastMsg ? (
         <View style={{ position: 'absolute', bottom: 50, alignSelf: 'center', backgroundColor: '#0f172a', paddingHorizontal: 20, paddingVertical: 12, borderRadius: 25, shadowColor: '#000', shadowOffset: {width:0, height: 4}, shadowOpacity: 0.3, shadowRadius: 5, elevation: 10 }}>
           <Text style={{ color: theme.headerText, fontSize: 14, fontWeight: 'bold' }}>{toastMsg}</Text>

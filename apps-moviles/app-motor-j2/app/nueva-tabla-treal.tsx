@@ -13,7 +13,7 @@ export default function NuevaTablaTREALScreen() {
   const [loading, setLoading] = useState(true);
   const [baseChequeo, setBaseChequeo] = useState<string | null>(null);
 
-  const BASES = ['Nuevos Paseos', 'Lagos 2', 'Indios Verdes'];
+  const BASES = ['Nuevos Paseos', 'Jardines', 'Lagos 2', 'Puente Mexiquense', 'Indios Verdes'];
 
   useEffect(() => {
     fetchActiveRoles();
@@ -56,15 +56,15 @@ export default function NuevaTablaTREALScreen() {
       </View>
 
       {!baseChequeo ? (
-        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 20 }}>
-          <Text style={{ color: theme.text, fontSize: 24, fontWeight: 'bold', textAlign: 'center', marginBottom: 10 }}>
+        <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 20 }}>
+          <Text style={{ color: theme.text, fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 8 }}>
             ¿Desde dónde estás checando?
           </Text>
-          <Text style={{ color: theme.textMuted, fontSize: 16, textAlign: 'center', marginBottom: 40 }}>
+          <Text style={{ color: theme.textMuted, fontSize: 15, textAlign: 'center', marginBottom: 24 }}>
             Selecciona tu Base de Chequeo para iniciar la tabla TREAL.
           </Text>
 
-          <View style={{ gap: 20 }}>
+          <View style={{ gap: 14 }}>
             {BASES.map(base => (
               <TouchableOpacity 
                 key={base}
@@ -76,7 +76,7 @@ export default function NuevaTablaTREALScreen() {
               </TouchableOpacity>
             ))}
           </View>
-        </View>
+        </ScrollView>
       ) : (
         <>
           <View style={{ backgroundColor: theme.surface, padding: 15, marginHorizontal: 20, marginTop: 20, borderRadius: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -170,7 +170,7 @@ function getStyles(theme: any) { return StyleSheet.create({
   },
   bigBaseBtn: {
     backgroundColor: theme.surface,
-    padding: 25,
+    padding: 20,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: theme.border,
@@ -180,7 +180,7 @@ function getStyles(theme: any) { return StyleSheet.create({
   },
   bigBaseBtnText: {
     color: theme.text,
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: 'bold'
   },
 });

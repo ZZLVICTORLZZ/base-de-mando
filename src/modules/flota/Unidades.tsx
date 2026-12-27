@@ -5,6 +5,16 @@ import { isAdmin } from '../../lib/permissions';
 import { GestorQR } from '../qr/GestorQR';
 
 const tiposUnidad = ['Sprinter', 'Autobús', 'NV', 'Crafter', 'JAC'];
+const ESTADOS_UNIDAD = ['Activo', 'Taller', 'Inactiva', 'Baja'] as const;
+type EstadoUnidad = (typeof ESTADOS_UNIDAD)[number];
+const LOCAL_ESTADOS_KEY = 'bdm_unidades_estado_map_v1';
+
+const getEstadoBadgeStyle = (estado: EstadoUnidad) => {
+  if (estado === 'Activo') return { bg: 'rgba(16, 185, 129, 0.2)', color: '#10b981' };
+  if (estado === 'Taller') return { bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' };
+  if (estado === 'Inactiva') return { bg: 'rgba(148, 163, 184, 0.2)', color: '#94a3b8' };
+  return { bg: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' };
+};
 
 export const Unidades = () => {
   const [view, setView] = useState<'dashboard' | 'directorio_list' | 'directorio_form' | 'estado_list' | 'gestor_qr'>('dashboard');
@@ -15,6 +25,8 @@ export const Unidades = () => {
   
   // States for List View Actions
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedTipo, setSelectedTipo] = useState<string>('TODOS');
+  const [selectedEstadoFilter, setSelectedEstadoFilter] = useState<string>('TODOS');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isReadOnly, setIsReadOnly] = useState(false);
   const [userIsAdmin, setUserIsAdmin] = useState(false);
@@ -24,11 +36,33 @@ export const Unidades = () => {
     fetchUnidades();
   }, []);
 
+  const readLocalEstados = (): Record<string, EstadoUnidad> => {
+    try {
+      const raw = localStorage.getItem(LOCAL_ESTADOS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const resolveUnidadEstado = (u: any, localMap?: Record<string, EstadoUnidad>): EstadoUnidad => {
+    const dbEstado = u?.estado as EstadoUnidad | undefined;
+    if (dbEstado && (ESTADOS_UNIDAD as readonly string[]).includes(dbEstado)) {
+      return dbEstado;
+    }
+    const map = localMap || readLocalEstados();
+    if (u?.id && map[u.id] && (ESTADOS_UNIDAD as readonly string[]).includes(map[u.id])) {
+      return map[u.id];
+    }
+    return u?.activo === false ? 'Taller' : 'Activo';
+  };
+
   const fetchUnidades = async () => {
     setIsLoading(true);
     const { data, error } = await supabase.from('unidades').select('*').order('numero', { ascending: true });
     if (!error && data) {
-      setUnidades(data);
+      const localMap = readLocalEstados();
+      setUnidades(data.map((u: any) => ({ ...u, _estado: resolveUnidadEstado(u, localMap) })));
     }
     setIsLoading(false);
   };
@@ -44,10 +78,34 @@ export const Unidades = () => {
     modalidad: 'A Cuenta'
   });
 
-  const handleStatusChange = async (id: string, newStatus: boolean) => {
-    const { error } = await supabase.from('unidades').update({ activo: newStatus }).eq('id', id);
+  const handleStatusChange = async (id: string, newEstado: EstadoUnidad) => {
+    const isActivo = newEstado === 'Activo';
+    // Guardar copia local inmediata para distinguir Taller/Inactiva/Baja aunque aún no se ejecute el ALTER TABLE
+    try {
+      const localMap = readLocalEstados();
+      localMap[id] = newEstado;
+      localStorage.setItem(LOCAL_ESTADOS_KEY, JSON.stringify(localMap));
+    } catch {}
+
+    let { error } = await supabase
+      .from('unidades')
+      .update({ activo: isActivo, estado: newEstado })
+      .eq('id', id);
+
+    if (error && (error.message?.includes('estado') || error.code === 'PGRST204' || error.code === '42703')) {
+      // Fallback si la columna `estado` todavía no se agrega en Supabase: sincronizar al menos `activo`
+      const fallback = await supabase.from('unidades').update({ activo: isActivo }).eq('id', id);
+      error = fallback.error;
+    }
+
     if (!error) {
-      setUnidades(unidades.map(u => u.id === id ? { ...u, activo: newStatus } : u));
+      setUnidades(
+        unidades.map((u) =>
+          u.id === id ? { ...u, activo: isActivo, estado: newEstado, _estado: newEstado } : u
+        )
+      );
+    } else {
+      alert('No se pudo actualizar el estado: ' + error.message);
     }
   };
 
@@ -168,9 +226,84 @@ export const Unidades = () => {
     }
   };
 
-  const filteredUnidades = unidades.filter(u => 
-    (u.numero && u.numero.toString().toLowerCase().includes(searchTerm.toLowerCase())) || 
-    (u.serie && u.serie.toLowerCase().includes(searchTerm.toLowerCase()))
+  const normalizeTipo = (val?: string) =>
+    String(val || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+  const availableTipos = Array.from(
+    new Set([
+      ...tiposUnidad,
+      ...unidades.map((u) => String(u.tipo || '').trim()).filter(Boolean),
+    ])
+  );
+
+  const countByTipo = (tipo: string) =>
+    tipo === 'TODOS'
+      ? unidades.length
+      : unidades.filter((u) => normalizeTipo(u.tipo) === normalizeTipo(tipo)).length;
+
+  const filteredUnidades = unidades.filter((u) => {
+    const matchesSearch =
+      !searchTerm.trim() ||
+      (u.numero && u.numero.toString().toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (u.serie && u.serie.toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (u.tipo && u.tipo.toLowerCase().includes(searchTerm.toLowerCase()));
+    const matchesTipo =
+      selectedTipo === 'TODOS' || normalizeTipo(u.tipo) === normalizeTipo(selectedTipo);
+    return matchesSearch && matchesTipo;
+  });
+
+  const renderTipoFilterSelect = () => (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        background: 'var(--surface-color)',
+        border: '1px solid var(--glass-border)',
+        borderRadius: 'var(--radius-sm)',
+        padding: '0 12px',
+        height: '40px',
+      }}
+    >
+      <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+        Tipo:
+      </span>
+      <select
+        value={selectedTipo}
+        onChange={(e) => setSelectedTipo(e.target.value)}
+        style={{
+          background: 'transparent',
+          border: 'none',
+          color: 'var(--text-main)',
+          fontSize: '0.88rem',
+          fontWeight: 700,
+          outline: 'none',
+          cursor: 'pointer',
+          paddingRight: '6px',
+        }}
+      >
+        <option value="TODOS" style={{ background: 'var(--surface-color)', color: 'var(--text-main)' }}>
+          Todos ({countByTipo('TODOS')})
+        </option>
+        {availableTipos.map((t) => {
+          const count = countByTipo(t);
+          if (count === 0 && !tiposUnidad.includes(t)) return null;
+          return (
+            <option
+              key={t}
+              value={t}
+              style={{ background: 'var(--surface-color)', color: 'var(--text-main)' }}
+            >
+              {t} ({count})
+            </option>
+          );
+        })}
+      </select>
+    </div>
   );
 
   if (view === 'dashboard') {
@@ -208,7 +341,7 @@ export const Unidades = () => {
             </div>
             <div>
               <h3 style={{ fontSize: '1.25rem', color: 'var(--text-main)', marginBottom: '0.25rem' }}>Estado de Unidad</h3>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Control de disponibilidad (Activo, Taller, Baja).</p>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Control de disponibilidad (Activo, Taller, Inactiva, Baja).</p>
             </div>
           </div>
 
@@ -274,16 +407,19 @@ export const Unidades = () => {
 
       {view === 'directorio_list' && (
         <div className="glass-panel" style={{ padding: '1.5rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1.5rem', alignItems: 'center' }}>
-            <div style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
-              <Search style={{ position: 'absolute', left: '12px', top: '10px', color: 'var(--text-muted)' }} size={18} />
-              <input 
-                type="text" 
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar por número económico o serie..." 
-                style={{ width: '100%', padding: '10px 10px 10px 40px', background: 'var(--surface-color)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', color: 'var(--text-main)' }} 
-              />
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1.5rem', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: '280px', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', flex: 1, maxWidth: '380px', minWidth: '200px' }}>
+                <Search style={{ position: 'absolute', left: '12px', top: '10px', color: 'var(--text-muted)' }} size={18} />
+                <input 
+                  type="text" 
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Buscar por número económico o serie..." 
+                  style={{ width: '100%', padding: '10px 10px 10px 40px', background: 'var(--surface-color)', border: '1px solid var(--glass-border)', borderRadius: 'var(--radius-sm)', color: 'var(--text-main)' }} 
+                />
+              </div>
+              {renderTipoFilterSelect()}
             </div>
             <button 
               onClick={openNewForm}
@@ -344,8 +480,8 @@ export const Unidades = () => {
                 ))}
                 {filteredUnidades.length === 0 && (
                   <tr>
-                    <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                      No se encontraron unidades que coincidan con la búsqueda.
+                    <td colSpan={7} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                      No se encontraron unidades que coincidan con la búsqueda o el tipo seleccionado.
                     </td>
                   </tr>
                 )}
@@ -496,8 +632,59 @@ export const Unidades = () => {
         </div>
       )}
 
-      {view === 'estado_list' && (
+      {view === 'estado_list' && (() => {
+        const estadoFilteredUnidades = filteredUnidades.filter((u) => {
+          if (selectedEstadoFilter === 'TODOS') return true;
+          return (u._estado || resolveUnidadEstado(u)) === selectedEstadoFilter;
+        });
+
+        return (
         <div className="glass-panel" style={{ padding: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-start', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '1.25rem' }}>
+            {renderTipoFilterSelect()}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                background: 'var(--surface-color)',
+                border: '1px solid var(--glass-border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '0 12px',
+                height: '40px',
+              }}
+            >
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                Estado:
+              </span>
+              <select
+                value={selectedEstadoFilter}
+                onChange={(e) => setSelectedEstadoFilter(e.target.value)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--text-main)',
+                  fontSize: '0.88rem',
+                  fontWeight: 700,
+                  outline: 'none',
+                  cursor: 'pointer',
+                  paddingRight: '6px',
+                }}
+              >
+                <option value="TODOS" style={{ background: 'var(--surface-color)', color: 'var(--text-main)' }}>
+                  Todos ({filteredUnidades.length})
+                </option>
+                {ESTADOS_UNIDAD.map((est) => {
+                  const cnt = filteredUnidades.filter((u) => (u._estado || resolveUnidadEstado(u)) === est).length;
+                  return (
+                    <option key={est} value={est} style={{ background: 'var(--surface-color)', color: 'var(--text-main)' }}>
+                      {est} ({cnt})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', textAlign: 'left', borderCollapse: 'collapse' }}>
               <thead>
@@ -509,35 +696,50 @@ export const Unidades = () => {
                 </tr>
               </thead>
               <tbody>
-                {unidades.map(u => (
+                {estadoFilteredUnidades.map(u => {
+                  const currentEstado: EstadoUnidad = u._estado || resolveUnidadEstado(u);
+                  const badge = getEstadoBadgeStyle(currentEstado);
+                  return (
                   <tr key={u.id} style={{ borderBottom: '1px solid var(--glass-border)' }} className="table-row-hover">
                     <td style={{ padding: '12px', fontWeight: 600, color: 'var(--primary)' }}>{u.numero}</td>
                     <td style={{ padding: '12px', color: 'var(--text-main)' }}>{u.tipo} - {u.modelo}</td>
                     <td style={{ padding: '12px', textAlign: 'center' }}>
                       <span style={{ 
                         padding: '6px 12px', borderRadius: '12px', fontSize: '0.85rem', fontWeight: 600,
-                        backgroundColor: u.activo ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
-                        color: u.activo ? '#10b981' : '#f59e0b'
+                        backgroundColor: badge.bg,
+                        color: badge.color
                       }}>
-                        {u.activo ? 'Activo' : 'Taller'}
+                        {currentEstado}
                       </span>
                     </td>
                     <td style={{ padding: '12px', textAlign: 'right' }}>
                       <select 
-                        value={u.activo ? 'true' : 'false'}
-                        onChange={(e) => handleStatusChange(u.id, e.target.value === 'true')}
+                        value={currentEstado}
+                        onChange={(e) => handleStatusChange(u.id, e.target.value as EstadoUnidad)}
                         style={{ padding: '8px 12px', background: 'var(--surface-color)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', borderRadius: 'var(--radius-sm)', outline: 'none', cursor: 'pointer' }}>
-                        <option value="true">Activo</option>
-                        <option value="false">Taller</option>
+                        {ESTADOS_UNIDAD.map((est) => (
+                          <option key={est} value={est} style={{ background: 'var(--surface-color)', color: 'var(--text-main)' }}>
+                            {est}
+                          </option>
+                        ))}
                       </select>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
+                {estadoFilteredUnidades.length === 0 && (
+                  <tr>
+                    <td colSpan={4} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                      No hay unidades con el filtro seleccionado.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
       {view === 'gestor_qr' && <GestorQR />}
     </div>
   );
